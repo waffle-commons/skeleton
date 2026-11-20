@@ -87,7 +87,7 @@ RUN echo "xdebug.start_with_request=yes" >> $PHP_INI_DIR/conf.d/docker-php-ext-x
 # Install Composer
 # Version épinglée par digest, comme les autres images : changer la version ET le digest ensemble
 # (Docker résout `tag@digest` par le seul digest ; voir scripts/images-pin.py dans l'umbrella).
-COPY --from=composer:2.10.3@sha256:da624c2c705d54e2f5a9bb77a5dc6c7d091711433ebefd7035672e84c2010fee /usr/bin/composer /usr/bin/composer
+COPY --from=composer:2.11.2@sha256:919efe8e62179c71dfd31fad035fd671fe7454211c6b2aa30a10af0ab4acedba /usr/bin/composer /usr/bin/composer
 
 # Create a non-root user for development (DX Best Practice)
 # This aligns permissions with the host Linux user
@@ -105,7 +105,7 @@ CMD [ "frankenphp", "run", "--config", "/etc/caddy/Caddyfile" ]
 FROM base AS builder
 
 # Même Composer épinglé qu'à l'étape dev.
-COPY --from=composer:2.10.3@sha256:da624c2c705d54e2f5a9bb77a5dc6c7d091711433ebefd7035672e84c2010fee /usr/bin/composer /usr/bin/composer
+COPY --from=composer:2.11.2@sha256:919efe8e62179c71dfd31fad035fd671fe7454211c6b2aa30a10af0ab4acedba /usr/bin/composer /usr/bin/composer
 
 # Copy only manifests to optimize Docker cache
 # Le verrou est facultatif (CARRY-08) : le squelette ne le versionne pas (cible de

@@ -10,6 +10,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 ### Security
 - S-B1-07 (LOW, queue).
 - S-B1-08 (LOW, queue).
+- Composer 2.11.2 (was 2.10.3) in `docker/Dockerfile` and `create-project.sh`, pinned by digest. It fixes GHSA-jhfp-4ppm-crmm and GHSA-w6hj-6587-3jh5 (high) and GHSA-fm2w-xgf2-f9fh (medium).
 
 ### Changed
 - Development dependency: igor-php `^0.11.0`. `phpunit.xml` drops `cacheResult`, the PHPUnit 12.5 default.
