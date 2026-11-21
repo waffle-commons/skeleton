@@ -10,6 +10,8 @@ Released in lockstep with the Waffle Commons umbrella tag.
 ### Security
 - S-B1-07 (LOW, queue).
 - S-B1-08 (LOW, queue).
+- **The image runs FrankenPHP 1.13.6 on PHP 8.5.13** (was 1.13.2 on PHP 8.5.12), with Caddy 2.11.9 and the base image still pinned by digest. PHP 8.5.13 is a security release (2026-11-19, 18 CVEs, among them session, use-after-free, URI and Phar fixes). FrankenPHP 1.13.3 to 1.13.6 fix its own advisories since 1.13.2, several in worker mode, where state from one request reached the next: the previous request's code running while the next client's output is active (GHSA-8qcf-v46r-g2mc), per-request environment variables (GHSA-8386-64gm-3m8q) and `http_get_last_response_headers()` (GHSA-pmvg-8483-mw84) leaking into later requests. A project generated from an earlier skeleton gets the fix by setting the same `FRANKEN_VERSION` and `FRANKEN_DIGEST` in its `docker/Dockerfile`.
+- The Compose services are re-pinned by digest to their current images: Redis 7.4.12 and PostgreSQL 17.12, both security releases.
 - Composer 2.11.2 (was 2.10.3) in `docker/Dockerfile` and `create-project.sh`, pinned by digest. It fixes GHSA-jhfp-4ppm-crmm and GHSA-w6hj-6587-3jh5 (high) and GHSA-fm2w-xgf2-f9fh (medium).
 
 ### Changed

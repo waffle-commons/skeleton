@@ -40,7 +40,7 @@ services:
   # via phpredis. L'application s'y connecte via REDIS_DSN=redis://waffle-redis:6379 ;
   # le port 6379 est aussi exposé sur l'hôte pour les sondes manuelles (redis-cli).
   waffle-redis:
-    image: redis:7-alpine@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     container_name: waffle-redis
     ports:
       - "6379:6379"
@@ -56,7 +56,7 @@ services:
   # L'application s'y connecte via le nom de service (DB_HOST=waffle-postgres) ;
   # le port 5432 est aussi exposé sur l'hôte pour les sondes manuelles (psql, IDE).
   waffle-postgres:
-    image: postgres:17-alpine@sha256:742f40ea20b9ff2ff31db5458d127452988a2164df9e17441e191f3b72252193
+    image: postgres:17-alpine@sha256:526f86d93c6ea08fd3f1fe5605650cacc781b2c6013169a0ad8f42c7d3d84f32
     container_name: waffle-postgres
     environment:
       # Identifiants de développement local (résolus depuis .env) —

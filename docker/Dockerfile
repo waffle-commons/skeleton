@@ -4,14 +4,14 @@
 # Waffle Framework - Multi-Stage Dockerfile
 # Supports both Development (with Xdebug) and Production (Optimized).
 #
-ARG FRANKEN_VERSION='1.13.2'
+ARG FRANKEN_VERSION='1.13.6'
 ARG PHP_VERSION='8'
 ARG OS='trixie'
 # Digest de l'image de base : une étiquette bouge, un digest non (build reproductible et hors ligne).
 # À changer AVEC FRANKEN_VERSION : Docker résout `étiquette@digest` par le seul digest, donc un digest
 # oublié construit l'ancienne image. Le nouveau : `docker pull dunglas/frankenphp:<version>-php8-trixie`,
 # puis `docker image inspect --format '{{index .RepoDigests 0}}'` sur la même étiquette.
-ARG FRANKEN_DIGEST='@sha256:8a7a935deb33959200628497b8201423c8b777d513a62ac1b69a91c624afdb3d'
+ARG FRANKEN_DIGEST='@sha256:16459935c294791b28d6895cc4b155b99c0bdbb61c7cacc63ac96785db12ca57'
 
 # -----------------------------------------------------------------------------
 # Stage 1: Base (Shared Runtime)
