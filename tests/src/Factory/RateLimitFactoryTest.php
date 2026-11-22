@@ -158,10 +158,13 @@ final class RateLimitFactoryTest extends AbstractTestCase
         return $limiter;
     }
 
-    /** Une IPv6 de documentation (RFC 3849) neuve : son seau n'a pas d'histoire. */
+    /**
+     * Une IPv6 de documentation (RFC 3849) dans un /64 neuf : le limiteur compte une
+     * IPv6 par son préfixe /64, donc le hasard porte sur le préfixe, pas sur l'hôte.
+     */
     private static function documentationIp(): string
     {
-        return sprintf('2001:db8::%x:%x', random_int(0, 0xffff), random_int(0, 0xffff));
+        return sprintf('2001:db8:%x:%x::1', random_int(0, 0xffff), random_int(0, 0xffff));
     }
 
     private static function request(string $remoteAddress, ?string $forwardedFor = null): ServerRequestInterface

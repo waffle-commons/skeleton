@@ -10,6 +10,7 @@ use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\Test;
 use Redis;
 use RedisException;
+use Waffle\Commons\Data\Exception\DatabaseException;
 
 /**
  * Le pool Redis de l'état partagé (NET-01/03) : construit sans connexion, il prête
@@ -87,9 +88,14 @@ final class RedisPoolFactoryTest extends AbstractTestCase
         // Le Redis de développement n'a pas de mot de passe : c'est AUTH qui répond.
         $pool = RedisPoolFactory::create('redis://:pas-le-bon@waffle-redis:6379');
 
-        $this->expectException(RedisException::class);
-        $this->expectExceptionMessageMatches('/AUTH/');
-
-        $pool->acquire();
+        try {
+            $pool->acquire();
+            self::fail('Un mot de passe refusé doit faire échouer l\'emprunt.');
+        } catch (DatabaseException $refus) {
+            // Le pool enveloppe l'erreur du client : l'AUTH refusé reste la cause.
+            $cause = $refus->getPrevious();
+            self::assertInstanceOf(RedisException::class, $cause);
+            self::assertMatchesRegularExpression('/AUTH/', $cause->getMessage());
+        }
     }
 }
