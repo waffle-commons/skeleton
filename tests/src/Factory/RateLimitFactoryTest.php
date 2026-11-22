@@ -7,6 +7,7 @@ namespace AppTests\Factory;
 use App\Factory\RateLimitFactory;
 use AppTests\AbstractTestCase;
 use AppTests\Fixture\ArrayConfig;
+use AppTests\Fixture\TestRedis;
 use PHPUnit\Framework\Attributes\Test;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -21,15 +22,40 @@ use Waffle\Commons\Security\RateLimit\RateLimiter;
 
 /**
  * La limitation de débit du squelette (NET-01) : aucun middleware quand elle est
- * coupée ; construite, elle compte dans un seau partagé sur le Redis du service compose
- * `waffle-redis`, et suit son mode d'échec — métrique comprise — quand ce Redis ne répond pas.
+ * coupée ; construite, elle compte dans un seau partagé sur le Redis de REDIS_DSN,
+ * et suit son mode d'échec — métrique comprise — quand ce Redis ne répond pas.
  *
- * Les seaux survivent à l'exécution (ils vivent dans Redis) : chaque test compte pour
- * une IP de documentation tirée au hasard, jamais deux fois la même.
+ * Chaque test qui écrit dans Redis prend son propre préfixe `waffle:test:<hasard>:`
+ * (jamais celui de l'application) et l'efface ensuite : rien ne reste dans le Redis partagé.
  */
 final class RateLimitFactoryTest extends AbstractTestCase
 {
     private const string KEY = 'waffle.security.rate_limit.';
+
+    private ?string $prefix = null;
+
+    #[\Override]
+    protected function tearDown(): void
+    {
+        if ($this->prefix !== null) {
+            TestRedis::purge($this->prefix);
+            $this->prefix = null;
+        }
+    }
+
+    #[Test]
+    public function the_buckets_live_under_the_configured_prefix_only(): void
+    {
+        $limiter = self::limiter($this->config([self::KEY . 'capacity' => 5]));
+        $prefix = $this->prefix;
+        self::assertIsString($prefix);
+
+        $limiter->process(self::request(self::documentationIp()), self::handler());
+
+        self::assertSame(1, TestRedis::count($prefix));
+        self::assertSame(1, TestRedis::purge($prefix));
+        self::assertSame(0, TestRedis::count($prefix));
+    }
 
     #[Test]
     public function nothing_is_built_when_the_limiter_is_disabled(): void
@@ -69,7 +95,7 @@ final class RateLimitFactoryTest extends AbstractTestCase
     #[Test]
     public function the_shared_bucket_empties_then_answers_429_with_retry_after(): void
     {
-        $limiter = self::limiter(self::config([self::KEY . 'capacity' => 2]));
+        $limiter = self::limiter($this->config([self::KEY . 'capacity' => 2]));
         $client = self::documentationIp();
 
         $premier = $limiter->process(self::request($client), self::handler());
@@ -87,7 +113,7 @@ final class RateLimitFactoryTest extends AbstractTestCase
     #[Test]
     public function behind_a_trusted_proxy_each_forwarded_client_has_its_own_bucket(): void
     {
-        $limiter = self::limiter(self::config([
+        $limiter = self::limiter($this->config([
             self::KEY . 'capacity' => 1,
             // Une entrée qui n'est pas une chaîne est ignorée, pas fatale.
             self::KEY . 'trusted_proxies' => ['10.0.0.0/8', 42],
@@ -132,15 +158,18 @@ final class RateLimitFactoryTest extends AbstractTestCase
     }
 
     /**
-     * Le limiteur monté, sur le Redis de développement par défaut.
+     * Le limiteur monté sur le Redis de REDIS_DSN, sous un préfixe propre au test.
      *
      * @param array<string, int|string|bool|list<int|string>> $values
      */
-    private static function config(array $values): ArrayConfig
+    private function config(array $values): ArrayConfig
     {
+        $this->prefix = TestRedis::prefix();
+
         return new ArrayConfig([
             self::KEY . 'enabled' => true,
-            self::KEY . 'redis_dsn' => 'redis://waffle-redis:6379',
+            self::KEY . 'redis_dsn' => TestRedis::dsn(),
+            self::KEY . 'redis_prefix' => $this->prefix,
             ...$values,
         ]);
     }

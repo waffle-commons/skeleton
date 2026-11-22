@@ -6,6 +6,7 @@ namespace AppTests\Factory;
 
 use App\Factory\RedisPoolFactory;
 use AppTests\AbstractTestCase;
+use AppTests\Fixture\TestRedis;
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\Test;
 use Redis;
@@ -14,19 +15,17 @@ use Waffle\Commons\Data\Exception\DatabaseException;
 
 /**
  * Le pool Redis de l'état partagé (NET-01/03) : construit sans connexion, il prête
- * ensuite un client phpredis vivant sur le Redis du DSN — le service compose
- * `waffle-redis` (docker-compose.yml du squelette, ou celui du monorepo).
+ * ensuite un client phpredis vivant sur le Redis de REDIS_DSN. Ces tests n'écrivent
+ * rien : PING, AUTH et options du client seulement.
  */
 final class RedisPoolFactoryTest extends AbstractTestCase
 {
-    private const string REDIS = 'redis://waffle-redis:6379';
-
     #[Test]
     public function an_unreadable_dsn_is_refused_without_repeating_it(): void
     {
         try {
             // Port hors plage : parse_url() refuse le DSN.
-            RedisPoolFactory::create('redis://:dsn-secret@waffle-redis:99999');
+            RedisPoolFactory::create('redis://:dsn-secret@127.0.0.1:99999');
             self::fail('Un DSN illisible doit être refusé.');
         } catch (InvalidArgumentException $refus) {
             self::assertStringNotContainsString('dsn-secret', $refus->getMessage());
@@ -36,7 +35,7 @@ final class RedisPoolFactoryTest extends AbstractTestCase
     #[Test]
     public function the_pool_opens_no_connection_before_its_first_lease(): void
     {
-        $pool = RedisPoolFactory::create(self::REDIS);
+        $pool = RedisPoolFactory::create('redis://127.0.0.1:1');
 
         self::assertSame(0, $pool->idleCount());
         self::assertSame(0, $pool->activeCount());
@@ -45,7 +44,7 @@ final class RedisPoolFactoryTest extends AbstractTestCase
     #[Test]
     public function a_lease_is_a_live_client_and_a_reused_one_is_probed_first(): void
     {
-        $pool = RedisPoolFactory::create(self::REDIS);
+        $pool = RedisPoolFactory::create(TestRedis::dsn());
 
         $first = $pool->acquire();
         $client = $first->client();
@@ -67,14 +66,14 @@ final class RedisPoolFactoryTest extends AbstractTestCase
     #[Test]
     public function a_lease_reads_with_a_one_second_timeout_unless_told_otherwise(): void
     {
-        $pool = RedisPoolFactory::create(self::REDIS);
+        $pool = RedisPoolFactory::create(TestRedis::dsn());
         $lease = $pool->acquire();
         $client = $lease->client();
         self::assertInstanceOf(Redis::class, $client);
         self::assertSame(RedisPoolFactory::READ_TIMEOUT, $client->getOption(Redis::OPT_READ_TIMEOUT));
         $pool->release($lease);
 
-        $blocking = RedisPoolFactory::create(self::REDIS, null);
+        $blocking = RedisPoolFactory::create(TestRedis::dsn(), null);
         $lease = $blocking->acquire();
         $client = $lease->client();
         self::assertInstanceOf(Redis::class, $client);
@@ -86,7 +85,7 @@ final class RedisPoolFactoryTest extends AbstractTestCase
     public function the_dsn_password_is_sent_with_auth(): void
     {
         // Le Redis de développement n'a pas de mot de passe : c'est AUTH qui répond.
-        $pool = RedisPoolFactory::create('redis://:pas-le-bon@waffle-redis:6379');
+        $pool = RedisPoolFactory::create('redis://:pas-le-bon@' . TestRedis::authority());
 
         try {
             $pool->acquire();
@@ -105,7 +104,7 @@ final class RedisPoolFactoryTest extends AbstractTestCase
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessageMatches('/schéma/');
 
-        RedisPoolFactory::create('http://waffle-redis:6379');
+        RedisPoolFactory::create('http://127.0.0.1:6379');
     }
 
     /**
@@ -115,7 +114,7 @@ final class RedisPoolFactoryTest extends AbstractTestCase
     #[Test]
     public function a_rediss_dsn_never_falls_back_to_clear_text(): void
     {
-        $pool = RedisPoolFactory::create('rediss://waffle-redis:6379');
+        $pool = RedisPoolFactory::create('rediss://' . TestRedis::authority());
         // phpredis signale l'échec de la négociation TLS par un avertissement avant
         // de lever son exception : il est capté ici, et prouve que TLS a été tenté.
         $warnings = [];
@@ -142,7 +141,7 @@ final class RedisPoolFactoryTest extends AbstractTestCase
     #[Test]
     public function the_dsn_user_is_sent_with_its_password(): void
     {
-        $pool = RedisPoolFactory::create('redis://inconnu:pas-le-bon@waffle-redis:6379');
+        $pool = RedisPoolFactory::create('redis://inconnu:pas-le-bon@' . TestRedis::authority());
 
         try {
             $pool->acquire();

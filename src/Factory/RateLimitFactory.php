@@ -34,7 +34,10 @@ use Waffle\Commons\Security\RateLimit\StorageFailureMode;
 final class RateLimitFactory
 {
     /** Préfixe Redis des seaux pré-authentification, distinct des seaux post-authentification. */
-    public const string PRE_AUTH_PREFIX = RedisLimiterStateStorage::DEFAULT_PREFIX . 'preauth:';
+    public const string PRE_AUTH_PREFIX = RedisLimiterStateStorage::DEFAULT_PREFIX . self::PRE_AUTH_SUFFIX;
+
+    /** Ce qui sépare les seaux pré-authentification des autres, sous le même préfixe. */
+    private const string PRE_AUTH_SUFFIX = 'preauth:';
 
     private const string KEY = 'waffle.security.rate_limit.';
 
@@ -64,7 +67,7 @@ final class RateLimitFactory
         );
 
         return new RateLimitMiddleware(
-            self::limiter($config, RedisLimiterStateStorage::DEFAULT_PREFIX, $bucket, $logger, $metrics),
+            self::limiter($config, self::prefix($config), $bucket, $logger, $metrics),
             self::clientIp($config),
             $securityContext,
             $responseFactory,
@@ -101,7 +104,7 @@ final class RateLimitFactory
         );
 
         return new RateLimitMiddleware(
-            self::limiter($config, self::PRE_AUTH_PREFIX, $bucket, $logger, $metrics),
+            self::limiter($config, self::prefix($config) . self::PRE_AUTH_SUFFIX, $bucket, $logger, $metrics),
             self::clientIp($config),
             $securityContext,
             $responseFactory,
@@ -127,6 +130,17 @@ final class RateLimitFactory
             $logger,
             $metrics,
         );
+    }
+
+    /**
+     * Le préfixe Redis des seaux : `redis_prefix`, sinon `waffle:ratelimit:`. Deux
+     * applications sur un même Redis, ou une suite de tests, y prennent chacune le leur.
+     */
+    private static function prefix(ConfigInterface $config): string
+    {
+        $prefix = $config->getString(self::KEY . 'redis_prefix') ?? '';
+
+        return $prefix !== '' ? $prefix : RedisLimiterStateStorage::DEFAULT_PREFIX;
     }
 
     /** L'IP cliente, résolue derrière `trusted_proxies` (une entrée qui n'est pas une chaîne est ignorée). */

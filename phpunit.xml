@@ -19,6 +19,11 @@
         <ini name="error_reporting" value="-1"/>
         <server name="APP_ENV" value="test" force="true"/>
         <server name="SHELL_VERBOSITY" value="-1"/>
+        <!-- Le Redis des tests qui en exigent un vivant (tests/src/Fixture/TestRedis.php).
+             Défaut non forcé : une variable REDIS_DSN déjà définie l'emporte, et un Redis
+             injoignable fait ignorer ces tests. Ils n'écrivent que sous un préfixe
+             `waffle:test:<hasard>:` qu'ils effacent ensuite. -->
+        <env name="REDIS_DSN" value="redis://waffle-redis:6379"/>
     </php>
     <testsuites>
         <testsuite name="Test Suite">

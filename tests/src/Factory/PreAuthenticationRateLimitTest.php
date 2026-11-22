@@ -7,6 +7,7 @@ namespace AppTests\Factory;
 use App\Factory\RateLimitFactory;
 use AppTests\AbstractTestCase;
 use AppTests\Fixture\ArrayConfig;
+use AppTests\Fixture\TestRedis;
 use PHPUnit\Framework\Attributes\Test;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -28,12 +29,23 @@ use Waffle\Commons\Security\Middleware\RateLimitMiddleware;
  * Le limiteur pré-authentification (S-A06-01) : monté devant le pont
  * d'authentification, il compte chaque tentative par IP cliente, y compris celles
  * dont l'identifiant est refusé (le pont lève avant le limiteur post-authentification).
- * Ses seaux vivent dans Redis sous leur propre préfixe : chaque test tire un /64
- * de documentation neuf.
+ * Ses seaux vivent dans le Redis de REDIS_DSN, sous un préfixe `waffle:test:<hasard>:`
+ * propre au test et effacé ensuite.
  */
 final class PreAuthenticationRateLimitTest extends AbstractTestCase
 {
     private const string KEY = 'waffle.security.rate_limit.';
+
+    private ?string $prefix = null;
+
+    #[\Override]
+    protected function tearDown(): void
+    {
+        if ($this->prefix !== null) {
+            TestRedis::purge($this->prefix);
+            $this->prefix = null;
+        }
+    }
 
     #[Test]
     public function nothing_is_built_when_the_limiter_is_disabled(): void
@@ -56,10 +68,12 @@ final class PreAuthenticationRateLimitTest extends AbstractTestCase
     public function repeated_rejected_credentials_reach_429(): void
     {
         $context = new SecurityContext();
+        $this->prefix = TestRedis::prefix();
         $limiter = RateLimitFactory::preAuthentication(
             new ArrayConfig([
                 self::KEY . 'enabled' => true,
-                self::KEY . 'redis_dsn' => 'redis://waffle-redis:6379',
+                self::KEY . 'redis_dsn' => TestRedis::dsn(),
+                self::KEY . 'redis_prefix' => $this->prefix,
                 self::KEY . 'pre_auth.capacity' => 2,
             ]),
             $context,
@@ -84,6 +98,8 @@ final class PreAuthenticationRateLimitTest extends AbstractTestCase
 
         self::assertSame(2, $refusals);
         self::assertSame(429, $limiter->process($request, $authentication)->getStatusCode());
+        // Le seau pré-authentification vit sous le préfixe du test, suffixé `preauth:`.
+        self::assertSame(1, TestRedis::count($this->prefix . 'preauth:'));
     }
 
     /** Le pont réel, derrière le limiteur : un jeton invalide y est refusé par une exception. */

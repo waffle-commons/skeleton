@@ -35,6 +35,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 ### Changed
 - Development dependency: igor-php `^0.11.0`. `phpunit.xml` drops `cacheResult`, the PHPUnit 12.5 default.
 - `igor.json`: `Psr\` is back among the safe namespaces, which igor's own defaults include.
+- The tests that need a live Redis read `REDIS_DSN` (a non-forced default in `phpunit.xml`), are skipped when it does not answer, and write only under a random `waffle:test:<random>:` prefix they delete afterwards, never under the application's prefixes. The rate limiter and the circuit breaker take that prefix from the new optional `redis_prefix` keys (`waffle.security.rate_limit.redis_prefix`, `waffle.http_client.breaker.redis_prefix`).
 
 ## [0.1.0-beta7] — 2026-11
 
