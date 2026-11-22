@@ -37,17 +37,30 @@ use Waffle\Commons\Contracts\Security\SubjectResolverInterface;
  */
 final readonly class RouteParamSubjectResolver implements SubjectResolverInterface
 {
+    /**
+     * Le contrat accepte tout sujet métier ; ce gabarit n'en rend que deux formes, et
+     * le dit (un retour covariant) : les paramètres nommés de la route, ou null.
+     *
+     * @return non-empty-array<string, string>|null
+     */
     #[\Override]
-    public function resolve(ServerRequestInterface $request): mixed
+    public function resolve(ServerRequestInterface $request): ?array
     {
         // Les paramètres de la route appariée, posés par la CoreRoutingMiddleware
         // sous le nom que fixe le contrat (`_params`).
+        // Seules les paires nommées de chaînes sont gardées : c'est la forme qu'un
+        // segment d'URL donne à un paramètre.
         $params = $request->getAttribute(Constant::ATTR_PARAMS);
-        if (!is_array($params) || $params === []) {
-            // Route sans ressource : null ⇒ les voters votent sur la requête.
-            return null;
+        $subject = [];
+        foreach (is_array($params) ? $params : [] as $name => $value) {
+            if (!is_string($name) || !is_string($value)) {
+                continue;
+            }
+
+            $subject[$name] = $value;
         }
 
-        return $params;
+        // Route sans ressource : null ⇒ les voters votent sur la requête.
+        return $subject === [] ? null : $subject;
     }
 }

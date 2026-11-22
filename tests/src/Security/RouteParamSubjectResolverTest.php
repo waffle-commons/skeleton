@@ -66,4 +66,26 @@ final class RouteParamSubjectResolverTest extends AbstractTestCase
 
         self::assertNull($resolver->resolve($request));
     }
+
+    /** Le gabarit que l'on copie ne déclare pas `mixed` : son retour est exactement `?array`. */
+    #[Test]
+    public function the_template_declares_its_exact_return_type(): void
+    {
+        $type = new \ReflectionMethod(RouteParamSubjectResolver::class, 'resolve')->getReturnType();
+
+        self::assertInstanceOf(\ReflectionNamedType::class, $type);
+        self::assertSame('array', $type->getName());
+        self::assertTrue($type->allowsNull());
+    }
+
+    #[Test]
+    public function only_named_string_parameters_make_the_subject(): void
+    {
+        $request = $this->request('/')->withAttribute(Constant::ATTR_PARAMS, ['name' => 'Ada', 0 => 'x', 'n' => 3]);
+
+        self::assertSame(['name' => 'Ada'], new RouteParamSubjectResolver()->resolve($request));
+        self::assertNull(new RouteParamSubjectResolver()->resolve($this->request(
+            '/',
+        )->withAttribute(Constant::ATTR_PARAMS, [0 => 'x'])));
+    }
 }

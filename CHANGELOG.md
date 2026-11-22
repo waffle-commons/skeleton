@@ -22,6 +22,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - S-A06-01 (MEDIUM, skeleton).
 
 ### Fixed
+- M-app-01: `RouteParamSubjectResolver::resolve()` declares `?array` (the named string route parameters, or null) instead of `mixed`.
 - M-app-02: `RedisPoolFactory::create()` marks its DSN `#[\SensitiveParameter]`, so a stack trace never prints the password it may carry.
 - M-app-07: listener discovery reads each file once through utils' `ClassParser` and checks `#[AsEventListener]` by reflection, so an attribute such as `#[AsEventListener(event: X::class, priority: 5)]` no longer hides its listener.
 
