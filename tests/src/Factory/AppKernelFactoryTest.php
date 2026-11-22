@@ -59,6 +59,19 @@ final class AppKernelFactoryTest extends AbstractTestCase
         AppKernelFactory::create(env: Constant::ENV_PROD, debug: true);
     }
 
+    /**
+     * `staging` n'est pas un environnement de développement : debug y est refusé
+     * comme en production, avant même la lecture des secrets.
+     */
+    #[Test]
+    public function create_throws_when_staging_and_debug_coincide(): void
+    {
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessageMatches('/APP_DEBUG/');
+
+        AppKernelFactory::create(env: Constant::ENV_STAGING, debug: true);
+    }
+
     #[Test]
     public function create_boots_when_prod_and_debug_is_false(): void
     {

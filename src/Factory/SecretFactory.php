@@ -24,7 +24,8 @@ use Waffle\Commons\Contracts\Security\Csrf\Constant as CsrfConstant;
  * l'environnement) ou, à défaut, de l'environnement du processus ; une valeur vide
  * vaut absente. En production, un secret manquant ou plus court que 32 octets
  * refuse le démarrage (fail-closed). Hors production, un secret aléatoire propre
- * au processus permet de démarrer.
+ * au processus permet de démarrer. Est « production » tout environnement autre que
+ * `dev` et `test` ({@see self::isProduction()}).
  *
  * Extraite d'AppKernelFactory, dont la complexité est au plafond CPLX-04.
  */
@@ -39,6 +40,12 @@ final class SecretFactory
      */
     public const string CSRF_KEY_INFO = 'waffle-commons/csrf/v1';
 
+    /**
+     * Les seuls environnements de développement : tout autre nom (`prod`, `staging`,
+     * une faute de frappe, une autre casse) reçoit les garde-fous de la production.
+     */
+    private const array DEVELOPMENT_ENVIRONMENTS = [Constant::ENV_DEV, Constant::ENV_TEST];
+
     private const string APP_SECRET_CONFIG_KEY = 'waffle.secret';
 
     private const string CSRF_SECRET_CONFIG_KEY = 'waffle.security.csrf.secret';
@@ -46,12 +53,21 @@ final class SecretFactory
     private const string AUTH_SECRET_CONFIG_KEY = 'waffle.auth.secret';
 
     /**
+     * Vrai pour tout environnement autre que `dev` et `test`, comparés tels quels :
+     * un nom inconnu échoue du côté sûr (fail-closed).
+     */
+    public static function isProduction(string $env): bool
+    {
+        return !in_array($env, self::DEVELOPMENT_ENVIRONMENTS, true);
+    }
+
+    /**
      * Clé de signature des jetons CSRF : WAFFLE_CSRF_SECRET quand il est renseigné,
      * sinon 32 octets dérivés d'APP_SECRET.
      */
     public static function csrf(ConfigInterface $config, string $env): string
     {
-        $isProd = $env === Constant::ENV_PROD;
+        $isProd = self::isProduction($env);
         $explicit = self::read($config, self::CSRF_SECRET_CONFIG_KEY, CsrfConstant::SECRET_ENV_KEY);
 
         if ($explicit !== null && strlen($explicit) >= CsrfConstant::MIN_SECRET_BYTES) {
@@ -103,7 +119,7 @@ final class SecretFactory
             return $candidate;
         }
 
-        if ($env === Constant::ENV_PROD) {
+        if (self::isProduction($env)) {
             throw new RuntimeException(sprintf(
                 'Secret du pont d\'authentification manquant ou plus court que %d octets en production. '
                 . 'Renseignez "%s" ou la variable d\'environnement %s.',

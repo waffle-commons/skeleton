@@ -6,6 +6,7 @@ namespace AppTests\Factory;
 
 use App\Factory\SecretFactory;
 use AppTests\AbstractTestCase;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use RuntimeException;
 use Waffle\Commons\Contracts\Config\ConfigInterface;
@@ -254,5 +255,48 @@ final class SecretFactoryTest extends AbstractTestCase
 
         self::assertSame(32, strlen($first));
         self::assertNotSame($first, SecretFactory::auth($this->config([]), Constant::ENV_DEV));
+    }
+
+    /**
+     * Tout environnement autre que `dev` et `test` est traité comme la production :
+     * `staging`, une faute de frappe ou une casse différente n'ouvrent pas le repli
+     * sur un secret éphémère.
+     *
+     * @return iterable<string, array{string}>
+     */
+    public static function productionLikeEnvironments(): iterable
+    {
+        yield 'staging' => [Constant::ENV_STAGING];
+        yield 'production' => ['production'];
+        yield 'Prod' => ['Prod'];
+        yield 'vide' => [''];
+    }
+
+    #[Test]
+    #[DataProvider('productionLikeEnvironments')]
+    public function a_production_like_environment_refuses_a_missing_csrf_secret(string $env): void
+    {
+        $this->expectException(RuntimeException::class);
+
+        SecretFactory::csrf($this->config([]), $env);
+    }
+
+    #[Test]
+    #[DataProvider('productionLikeEnvironments')]
+    public function a_production_like_environment_refuses_a_missing_auth_secret(string $env): void
+    {
+        $this->expectException(RuntimeException::class);
+
+        SecretFactory::auth($this->config([]), $env);
+    }
+
+    #[Test]
+    public function only_dev_and_test_count_as_development(): void
+    {
+        self::assertFalse(SecretFactory::isProduction(Constant::ENV_DEV));
+        self::assertFalse(SecretFactory::isProduction(Constant::ENV_TEST));
+        self::assertTrue(SecretFactory::isProduction(Constant::ENV_PROD));
+        self::assertTrue(SecretFactory::isProduction(Constant::ENV_STAGING));
+        self::assertTrue(SecretFactory::isProduction('Dev'));
     }
 }

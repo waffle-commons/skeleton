@@ -221,7 +221,7 @@ final class AppKernelFactory
                 'env' => $env,
             ]);
 
-            if ($env === Constant::ENV_PROD) {
+            if (SecretFactory::isProduction($env)) {
                 throw new RuntimeException(
                     'Configuration invalide en production : le démarrage est refusé (fail-closed). '
                     . 'Corrigez config/app.yaml — un repli sur les défauts désactiverait les hôtes de '
@@ -685,8 +685,9 @@ final class AppKernelFactory
     }
 
     /**
-     * FIX-01 #9 (Beta6 audit) : refuse de démarrer si `$env` vaut `prod` ET que
-     * `$debug` est actif. Ni `AppKernelFactory::create()` ni ses appelants
+     * FIX-01 #9 (Beta6 audit) : refuse de démarrer si `$env` désigne la production
+     * (tout autre nom que `dev` et `test`, {@see SecretFactory::isProduction()}) ET
+     * que `$debug` est actif. Ni `AppKernelFactory::create()` ni ses appelants
      * (`public/index.php`) ne doivent JAMAIS laisser un déploiement réel tourner
      * avec le mode debug — c'est la fuite d'information la plus élémentaire qui
      * soit (stack traces, chemins de fichiers, requêtes SQL) rendue publique.
@@ -697,9 +698,9 @@ final class AppKernelFactory
      */
     private static function assertNotDebugInProduction(string $env, bool $debug): void
     {
-        if ($env === Constant::ENV_PROD && $debug === true) {
+        if ($debug && SecretFactory::isProduction($env)) {
             throw new RuntimeException(
-                'APP_DEBUG ne peut pas être actif lorsque APP_ENV=prod : les traces '
+                'APP_DEBUG ne peut être actif qu\'avec APP_ENV=dev ou test : les traces '
                 . 'd\'erreur détaillées exposeraient des informations internes en '
                 . 'production. Positionnez APP_DEBUG=false (ou 0) pour cet environnement.',
             );
