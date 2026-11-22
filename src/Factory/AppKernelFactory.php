@@ -117,12 +117,6 @@ use Waffle\Service\ReflectionService;
 final class AppKernelFactory
 {
     /**
-     * BENCH-04 : plafond par défaut du pool PDO, aligné sur le défaut historique
-     * de PDOConnectionPool (utilisé quand DB_POOL_SIZE est absente ou invalide).
-     */
-    private const int DEFAULT_POOL_SIZE = 8;
-
-    /**
      * Construit le Kernel entièrement assemblé.
      */
     public static function create(string $env = Constant::ENV_PROD, bool $debug = false): KernelInterface
@@ -158,9 +152,7 @@ final class AppKernelFactory
 
         // Enregistrement de la factory PSR-17 (requise par les contrôleurs ET l'ErrorHandler).
         $responseFactory = new ResponseFactory();
-        if (class_exists(ResponseFactory::class)) {
-            $container->set(ResponseFactoryInterface::class, $responseFactory);
-        }
+        $container->set(ResponseFactoryInterface::class, $responseFactory);
 
         // Enregistrement de la factory PSR-17 (requise par le client HTTP).
         $streamFactory = new StreamFactory($connectionTracker);
@@ -546,9 +538,7 @@ final class AppKernelFactory
             // (affinité DBAL-01) ; commit au retour normal, rollback sur toute
             // exception non rattrapée — aucune écriture demi-appliquée ni verrou
             // fuité d'une itération worker à la suivante.
-            /** @var RelationalConnectionPoolInterface $pool */
-            $pool = $container->get(RelationalConnectionPoolInterface::class);
-            $stack->add(middleware: new TransactionIsolationMiddleware($pool));
+            $stack->add(middleware: new TransactionIsolationMiddleware($connectionPool));
 
             // Middleware d'en-têtes sécurisés.
             $stack->add(middleware: new SecureHeadersMiddleware());
@@ -636,8 +626,9 @@ final class AppKernelFactory
     }
 
     /**
-     * Enregistre le cache PSR-16, le pool de connexions et le migration runner ;
-     * retourne le cache (réutilisé par le routeur).
+     * Construit le cache PSR-16 et enregistre le pool de connexions et le migration
+     * runner ; retourne le cache brut. Le conteneur reçoit le cache une seule fois,
+     * mesuré (étape 5v) : c'est cette version que le routeur et les services lisent.
      */
     private static function registerDataServices(
         ContainerInterface $container,
@@ -647,7 +638,6 @@ final class AppKernelFactory
         ?ConnectionTrackerInterface $tracker = null,
     ): CacheInterface {
         $cache = self::buildCache($root, $config, $tracker);
-        $container->set(CacheInterface::class, $cache);
 
         $container->set(ConnectionPoolInterface::class, $connectionPool);
         // Contrat relationnel typé : les dépôts SQL s'injectent dessus pour un accès PDO typé.

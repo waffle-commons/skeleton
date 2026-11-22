@@ -24,6 +24,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - S-WA-04 (LOW, skeleton).
 
 ### Fixed
+- M-app-05: `AppKernelFactory` drops an always-true `class_exists()` check, an unused pool-size constant and a second registration of the cache, and hands its pool straight to `TransactionIsolationMiddleware`.
 - M-app-03: the trusted hosts, SSRF allow-list, CORS and WebAuthn origins, assertion hosts, required health checks and trusted proxies are read through one `ConfigList::strings()` helper that keeps only string entries, instead of `@var list<string>` tags that checked nothing.
 - M-app-01: `RouteParamSubjectResolver::resolve()` declares `?array` (the named string route parameters, or null) instead of `mixed`.
 - M-app-02: `RedisPoolFactory::create()` marks its DSN `#[\SensitiveParameter]`, so a stack trace never prints the password it may carry.
