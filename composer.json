@@ -23,7 +23,7 @@
     "minimum-stability": "beta",
     "prefer-stable": true,
     "require": {
-        "php": "^8.5.12",
+        "php": "^8.5.13",
         "ext-redis": "*",
         "ext-yaml": "*",
         "ext-zend-opcache": "*",
