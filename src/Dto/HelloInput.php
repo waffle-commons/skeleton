@@ -20,6 +20,12 @@ use Waffle\Exception\ValidationException;
  * Une valeur rejetée lève une exception que le JsonErrorRenderer transforme en
  * réponse RFC 7807 « 422 Unprocessable Entity ».
  *
+ * L'exception est la `ValidationException` du noyau (`Waffle\Exception`), et non
+ * celle d'utils que lève {@see RegistrationInput} via `Assert` : celle-ci accepte
+ * un champ (`field: 'name'`), que le corps d'erreur reprend. Les deux implémentent
+ * `ValidationExceptionInterface`, la seule chose que lit le JsonErrorRenderer :
+ * la réponse a la même forme.
+ *
  * La classe n'est volontairement pas `readonly` : PHP interdit un hook `set` sur
  * une propriété `readonly`. L'immuabilité externe est donc exprimée par la
  * **visibilité asymétrique** (`public private(set)`) — les appelants peuvent

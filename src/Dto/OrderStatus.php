@@ -25,16 +25,16 @@ use Waffle\Commons\Contracts\Reactive\MutationRecord;
 final class OrderStatus
 {
     /**
-     * Statut courant de la commande. Chaque écriture est diffusée sur le canal
-     * `orders` via le buffer injecté ; le hook n'effectue aucune I/O.
-     */
-    /**
      * Buffer de diffusion, branché APRÈS la graine initiale du statut pour que
      * seules les transitions (et non l'état de départ) soient diffusées. `null`
      * tant que la graine n'est pas posée ⇒ le write-hook ne diffuse rien au boot.
      */
     private ?BroadcastBufferInterface $buffer = null;
 
+    /**
+     * Statut courant de la commande. Chaque écriture est diffusée sur le canal
+     * `orders` via le buffer injecté ; le hook n'effectue aucune I/O.
+     */
     #[Broadcast(channel: 'orders')]
     public private(set) string $status {
         set(string $value) {

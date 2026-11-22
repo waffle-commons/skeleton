@@ -6,6 +6,7 @@ namespace App\Controller;
 
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use Waffle\Commons\Auth\Codec\Base64Url;
 use Waffle\Commons\Auth\Exception\AuthenticationException;
 use Waffle\Commons\Contracts\Auth\Constant as AuthConstant;
 use Waffle\Commons\Contracts\Auth\UserIdentityInterface;
@@ -73,16 +74,14 @@ final class AuthDemoController extends BaseController
             'exp' => $now + 300,
         ];
 
-        // Assemblage JWS compact : base64url(en-tête).base64url(payload).base64url(HMAC).
-        $encode = static fn(string $bin): string => rtrim(
-            strtr(base64_encode($bin), from: '+/', to: '-_'),
-            characters: '=',
-        );
+        // Assemblage JWS compact : base64url(en-tête).base64url(payload).base64url(HMAC),
+        // avec le codec Base64url du composant auth. Celui-ci ne fournit pas d'émetteur
+        // de JWT (il valide seulement) : la signature reste assemblée ici.
         $signingInput =
-            $encode(json_encode(['alg' => 'HS256', 'typ' => 'JWT'], JSON_THROW_ON_ERROR))
+            Base64Url::encode(json_encode(['alg' => 'HS256', 'typ' => 'JWT'], JSON_THROW_ON_ERROR))
             . '.'
-            . $encode(json_encode($claims, JSON_THROW_ON_ERROR));
-        $token = $signingInput . '.' . $encode(hash_hmac('sha256', $signingInput, $secret, binary: true));
+            . Base64Url::encode(json_encode($claims, JSON_THROW_ON_ERROR));
+        $token = $signingInput . '.' . Base64Url::encode(hash_hmac('sha256', $signingInput, $secret, binary: true));
 
         return $this->jsonResponse(data: [
             'token' => $token,
