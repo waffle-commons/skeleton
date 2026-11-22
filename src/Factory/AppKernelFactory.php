@@ -6,8 +6,6 @@ namespace App\Factory;
 
 use App\Discovery\EventListenerDiscovery;
 use App\Kernel;
-use App\Security\WebAuthn\InMemoryChallengeStore;
-use App\Security\WebAuthn\InMemoryCredentialRepository;
 use PDO;
 use Psr\Http\Message\RequestFactoryInterface;
 use Psr\Http\Message\ResponseFactoryInterface;
@@ -29,9 +27,6 @@ use Waffle\Commons\Auth\Middleware\AuthenticationMiddleware;
 use Waffle\Commons\Auth\SecurityContext;
 use Waffle\Commons\Auth\Uab\AuthBridgeSigner;
 use Waffle\Commons\Auth\Uab\AuthBridgeVerifier;
-use Waffle\Commons\Auth\WebAuthn\WebAuthnAuthenticator;
-use Waffle\Commons\Auth\WebAuthn\WebAuthnCeremony;
-use Waffle\Commons\Auth\WebAuthn\WebAuthnLibAdapter;
 use Waffle\Commons\Cache\Factory\CacheFactory;
 use Waffle\Commons\Cache\Health\CacheHealthCheck;
 use Waffle\Commons\Config\Config;
@@ -41,7 +36,6 @@ use Waffle\Commons\Container\Container;
 use Waffle\Commons\Contracts\Async\TaskRunnerInterface;
 use Waffle\Commons\Contracts\Auth\AuthenticationBridgeInterface;
 use Waffle\Commons\Contracts\Auth\SecurityContextInterface;
-use Waffle\Commons\Contracts\Auth\WebAuthn\CredentialRepositoryInterface;
 use Waffle\Commons\Contracts\Cache\CacheInterface;
 use Waffle\Commons\Contracts\Cache\Constant as CacheConstant;
 use Waffle\Commons\Contracts\Config\ConfigInterface;
@@ -299,7 +293,14 @@ final class AppKernelFactory
         // schémas entrants, câblés dans une fabrique dédiée. Le secret est résolu ici
         // une seule fois : il sert aussi à la propagation sortante (étape 4-bis).
         $authSecret = SecretFactory::auth($config, $env);
-        $authBridge = self::wireUniversalAuthBridge($container, $config, $authSecret);
+
+        // 3-ter. Cache PSR-16 (RFC-013), pool de connexions + migration runner (RFC-022).
+        //     Construits avant le pont : le magasin de défis WebAuthn vit dans le cache
+        //     partagé. Ils ne dépendent que de la configuration et du traceur de connexions.
+        $connectionPool = self::buildConnectionPool($config, $connectionTracker);
+        $rawCache = self::registerDataServices($container, $root, $config, $connectionPool, $connectionTracker);
+
+        $authBridge = self::wireUniversalAuthBridge($container, $config, $authSecret, $rawCache);
 
         // 3. Instanciation de Security (paquet waffle-commons/security).
         $security = new Security($config);
@@ -351,12 +352,8 @@ final class AppKernelFactory
             : new NullMetricsRegistry();
         $container->set(MetricsRegistryInterface::class, $metricsRegistry);
 
-        // 5u. Cache PSR-16 (RFC-013), pool de connexions + migration runner (RFC-022).
-        //     Construits dès ici, et non plus après le dispatcher : les sondes de
-        //     disponibilité (5w) en ont besoin, et ils ne dépendent que de la
-        //     configuration et du traceur de connexions.
-        $connectionPool = self::buildConnectionPool($config, $connectionTracker);
-        $rawCache = self::registerDataServices($container, $root, $config, $connectionPool, $connectionTracker);
+        // 5u. Le cache PSR-16 et le pool (construits à l'étape 3-ter) servent les
+        //     sondes de disponibilité (5w) et le routeur.
 
         // 5v. AXE 5 / OBS-02 : décorateur cache-hit-ratio — enveloppe le cache partagé
         //     pour alimenter `waffle_cache_hits_total` / `_misses_total` dans le registre
@@ -741,6 +738,7 @@ final class AppKernelFactory
         Config $config,
         #[\SensitiveParameter]
         string $authSecret,
+        CacheInterface $cache,
     ): AuthenticationBridgeInterface {
         $securityContext = new SecurityContext();
         $container->set(SecurityContextInterface::class, $securityContext);
@@ -757,30 +755,14 @@ final class AppKernelFactory
             keys: new StaticKeyResolver(['HS256' => $authSecret]),
         );
 
-        // AXE6 / AUTH-01 : WebAuthn (passkeys). Le cœur cryptographique
-        // (WebAuthnLibAdapter, sans état) enveloppe `web-auth/webauthn-lib` ; les
-        // SEULES parties avec état (dépôt d'identifiants + magasin de défis) sont
-        // fournies par l'application en mémoire (Resettable) et enregistrées dans
-        // le conteneur, donc vidées à chaque boucle worker. La cérémonie sert
-        // l'émission d'options ; l'authenticator vérifie l'assertion entrante.
-        /** @var list<string> $webAuthnOrigins */
-        $webAuthnOrigins = $config->getArray(key: 'waffle.auth.webauthn.allowed_origins') ?? ['https://localhost'];
-        $webAuthnVerifier = new WebAuthnLibAdapter(
-            relyingPartyId: $config->getString('waffle.auth.webauthn.rp_id') ?? 'localhost',
-            relyingPartyName: $config->getString('waffle.auth.webauthn.rp_name') ?? 'Waffle Skeleton',
-            allowedOrigins: $webAuthnOrigins,
-        );
-        $credentials = new InMemoryCredentialRepository();
-        $challenges = new InMemoryChallengeStore();
-        $container->set(CredentialRepositoryInterface::class, $credentials);
-        $container->set(InMemoryCredentialRepository::class, $credentials);
-        $container->set(InMemoryChallengeStore::class, $challenges);
-        $container->set(WebAuthnCeremony::class, new WebAuthnCeremony($webAuthnVerifier, $credentials));
+        // AXE6 / AUTH-01 : WebAuthn (passkeys), câblé par WebAuthnFactory : vérification
+        // de l'utilisateur `required` par défaut, magasin de défis dans le cache partagé.
+        $webAuthn = WebAuthnFactory::register($container, WebAuthnFactory::verifier($config), $cache);
 
         $authBridge = new AuthenticationBridge($securityContext, [
             new AssertionAuthenticator($assertionVerifier),
             new JwtAuthenticator($jwtValidator),
-            new WebAuthnAuthenticator($webAuthnVerifier, $challenges, $credentials),
+            $webAuthn,
         ]);
         $container->set(AuthenticationBridgeInterface::class, $authBridge);
 

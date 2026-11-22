@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace AppTests\Controller;
 
 use App\Controller\WebAuthnController;
-use App\Security\WebAuthn\InMemoryChallengeStore;
+use App\Security\WebAuthn\CacheChallengeStore;
 use App\Security\WebAuthn\InMemoryCredentialRepository;
 use AppTests\AbstractTestCase;
 use LogicException;
@@ -13,6 +13,7 @@ use PHPUnit\Framework\Attributes\Test;
 use Waffle\Commons\Auth\WebAuthn\AssertionOptions;
 use Waffle\Commons\Auth\WebAuthn\RegistrationOptions;
 use Waffle\Commons\Auth\WebAuthn\WebAuthnCeremony;
+use Waffle\Commons\Cache\Adapter\ArrayCache;
 use Waffle\Commons\Contracts\Auth\WebAuthn\AssertionOptionsInterface;
 use Waffle\Commons\Contracts\Auth\WebAuthn\RegisteredCredentialInterface;
 use Waffle\Commons\Contracts\Auth\WebAuthn\RegistrationOptionsInterface;
@@ -101,7 +102,7 @@ final class WebAuthnControllerTest extends AbstractTestCase
     #[Test]
     public function assert_start_remembers_the_challenge_for_a_single_replay(): void
     {
-        $challenges = new InMemoryChallengeStore();
+        $challenges = new CacheChallengeStore(new ArrayCache());
 
         $response = $this->controller()->assertStart($this->ceremony(), $challenges);
 
@@ -122,7 +123,7 @@ final class WebAuthnControllerTest extends AbstractTestCase
     #[Test]
     public function two_assertion_ceremonies_never_share_an_identifier(): void
     {
-        $challenges = new InMemoryChallengeStore();
+        $challenges = new CacheChallengeStore(new ArrayCache());
         $ceremony = $this->ceremony();
 
         /** @var array{ceremony_id: string} $first */

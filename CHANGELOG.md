@@ -20,6 +20,8 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - S-A02-10 (MEDIUM, skeleton).
 - S-A04-06 (MEDIUM, skeleton).
 - S-A06-01 (MEDIUM, skeleton).
+- S-W1-03 (LOW, skeleton).
+- S-WA-04 (LOW, skeleton).
 
 ### Fixed
 - M-app-01: `RouteParamSubjectResolver::resolve()` declares `?array` (the named string route parameters, or null) instead of `mixed`.

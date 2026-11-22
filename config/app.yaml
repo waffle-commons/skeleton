@@ -125,6 +125,9 @@ waffle:
       rp_name: 'Waffle Skeleton'
       allowed_origins:
         - 'https://localhost'
+      # Vérification de l'utilisateur (code PIN, biométrie) : `required` refuse une
+      # assertion sans le drapeau UV, `preferred` l'accepte. Défaut : required.
+      user_verification: 'required'
     # Hôtes autorisés à recevoir l'assertion sortante X-Wfl-Assert-User via le
     # client HTTP décoré (RFC-021 §4.7). Vide ⇒ aucune propagation sortante.
     assert_hosts: []

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
-use App\Security\WebAuthn\InMemoryChallengeStore;
+use App\Security\WebAuthn\CacheChallengeStore;
 use Psr\Http\Message\ResponseInterface;
 use Waffle\Commons\Auth\WebAuthn\WebAuthnCeremony;
 use Waffle\Commons\Auth\WebAuthn\WebAuthnUser;
@@ -67,7 +67,7 @@ final class WebAuthnController extends BaseController
      */
     #[Route(path: 'webauthn/assert-start', methods: [Routing::METHOD_POST], name: 'assert_start')]
     #[PublicAccess]
-    public function assertStart(WebAuthnCeremony $ceremony, InMemoryChallengeStore $challenges): ResponseInterface
+    public function assertStart(WebAuthnCeremony $ceremony, CacheChallengeStore $challenges): ResponseInterface
     {
         // Connexion sans nom d'utilisateur (discoverable) : passkeys non restreintes.
         $options = $ceremony->startAuthentication(userHandle: '');
