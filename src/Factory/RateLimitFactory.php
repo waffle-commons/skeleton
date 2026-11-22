@@ -132,15 +132,6 @@ final class RateLimitFactory
     /** L'IP cliente, résolue derrière `trusted_proxies` (une entrée qui n'est pas une chaîne est ignorée). */
     private static function clientIp(ConfigInterface $config): TrustedProxyClientIpResolver
     {
-        $proxies = [];
-        foreach ($config->getArray(key: self::KEY . 'trusted_proxies') ?? [] as $proxy) {
-            if (!is_string($proxy)) {
-                continue;
-            }
-
-            $proxies[] = $proxy;
-        }
-
-        return new TrustedProxyClientIpResolver($proxies);
+        return new TrustedProxyClientIpResolver(ConfigList::strings($config, self::KEY . 'trusted_proxies'));
     }
 }

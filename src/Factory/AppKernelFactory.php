@@ -237,8 +237,7 @@ final class AppKernelFactory
         // STAB-01 (Beta-1) : plus de GlobalsFactory statique — WaffleRuntime construit
         // sa propre instance par processus. L'enforcement des hôtes de confiance vit
         // dans TrustedHostMiddleware (RFC-003 §3.2).
-        /** @var list<string> $trustedHosts */
-        $trustedHosts = $config->getArray(key: 'waffle.trusted_hosts') ?? [];
+        $trustedHosts = ConfigList::strings($config, 'waffle.trusted_hosts');
         // Surcharge par l'environnement : TRUSTED_HOSTS (liste d'hôtes séparés
         // par des virgules) permet à l'orchestrateur (Docker/K8s, harnais de
         // bench) de piloter l'allow-list sans toucher app.yaml — même flux que
@@ -269,8 +268,7 @@ final class AppKernelFactory
         // (CURLOPT_RESOLVE anti-rebinding) et refuse toute adresse privée /
         // loopback / réservée. `waffle.security.ssrf.allowed_hosts` exempte les
         // backends internes de confiance (noms exacts ou CIDR ; vide ⇒ strict).
-        /** @var list<string> $ssrfAllowedHosts */
-        $ssrfAllowedHosts = $config->getArray(key: 'waffle.security.ssrf.allowed_hosts') ?? [];
+        $ssrfAllowedHosts = ConfigList::strings($config, 'waffle.security.ssrf.allowed_hosts');
         // Le traceur + le propagateur W3C sont passés au client : chaque requête
         // sortante porte alors le `traceparent` de la trace active (no-op par défaut ;
         // actif dès que le pont OTel est branché). SEC-02 SSRF reste en amont.
@@ -407,8 +405,7 @@ final class AppKernelFactory
         // répondre au pré-vol OPTIONS avant le court-circuit OPTIONS du routeur.
         // Liste blanche d'origines vide par défaut ⇒ toute requête cross-origin
         // est refusée. Renseignez `waffle.security.cors.allowed_origins` (app.yaml).
-        /** @var list<string> $corsOrigins */
-        $corsOrigins = $config->getArray(key: 'waffle.security.cors.allowed_origins') ?? [];
+        $corsOrigins = ConfigList::strings($config, 'waffle.security.cors.allowed_origins');
         $stack->add(middleware: new CorsMiddleware(new CorsPolicy(allowedOrigins: $corsOrigins), $responseFactory));
 
         // 5a-bis. SID anonyme par navigateur. Doit s'exécuter avant Csrf pour que
@@ -682,14 +679,7 @@ final class AppKernelFactory
             $checks[] = new CacheHealthCheck($cache);
         }
 
-        $required = [];
-        foreach ($config->getArray(key: 'waffle.health.required') ?? [] as $name) {
-            if (!is_string($name)) {
-                continue;
-            }
-
-            $required[] = $name;
-        }
+        $required = ConfigList::strings($config, 'waffle.health.required');
 
         // OPS-02 (RFC-023 §5.1) : le hook preStop crée ce marqueur ; tant qu'il existe,
         // /readyz répond 503 et PHP continue de servir le reste du trafic.
@@ -783,8 +773,7 @@ final class AppKernelFactory
         string $authSecret,
         Client $httpClient,
     ): AuthenticatedSettlingClient {
-        /** @var list<string> $assertHosts */
-        $assertHosts = $config->getArray(key: 'waffle.auth.assert_hosts') ?? [];
+        $assertHosts = ConfigList::strings($config, 'waffle.auth.assert_hosts');
 
         return new AuthenticatedSettlingClient($httpClient, [
             new AssertionCredentialsProvider(

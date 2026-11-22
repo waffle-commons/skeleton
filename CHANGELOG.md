@@ -24,6 +24,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - S-WA-04 (LOW, skeleton).
 
 ### Fixed
+- M-app-03: the trusted hosts, SSRF allow-list, CORS and WebAuthn origins, assertion hosts, required health checks and trusted proxies are read through one `ConfigList::strings()` helper that keeps only string entries, instead of `@var list<string>` tags that checked nothing.
 - M-app-01: `RouteParamSubjectResolver::resolve()` declares `?array` (the named string route parameters, or null) instead of `mixed`.
 - M-app-02: `RedisPoolFactory::create()` marks its DSN `#[\SensitiveParameter]`, so a stack trace never prints the password it may carry.
 - M-app-07: listener discovery reads each file once through utils' `ClassParser` and checks `#[AsEventListener]` by reflection, so an attribute such as `#[AsEventListener(event: X::class, priority: 5)]` no longer hides its listener.
