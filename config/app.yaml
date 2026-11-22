@@ -24,6 +24,17 @@ waffle:
     # Sans hook preStop (Docker, Compose…), CADDY_SHUTDOWN_DELAY fait la même bascule
     # côté Caddy, à SIGTERM (docker/frankenphp/Caddyfile).
     drain_marker: '/tmp/waffle-draining'
+  # Accès à /waffle-metrics et au rapport détaillé de /readyz (S-A01-08) : le jeton
+  # porteur `token` (METRICS_TOKEN, 32 octets ou plus, sinon le démarrage est refusé)
+  # ou une adresse TCP exacte de `allowed_ips`. Rien par défaut : sans l'un ni l'autre,
+  # l'endpoint répond 404 à tous, boucle locale comprise. Une requête qui porte un
+  # en-tête de transfert (X-Forwarded-For…) n'est jamais admise par son adresse.
+  # Derrière un proxy qui n'en ajoute aucun, chaque client paraît venir du proxy :
+  # configurez alors le jeton et laissez la liste vide.
+  telemetry:
+    metrics:
+      token: '%env(METRICS_TOKEN)%'
+      allowed_ips: []
   security:
     # Niveau de durcissement de l'INTÉGRITÉ DES OBJETS résolus (échelle cumulative
     # Level1 → Level10, RFC-002), appliquée par le SecureContainer à chaque service
@@ -70,6 +81,13 @@ waffle:
       pre_auth:
         enabled: true
         capacity: 120
+        period_seconds: 60
+      # Seau de la sonde /readyz, compté par IP et monté devant les sondes : chaque
+      # sonde interroge la base (RFC-023 en interdit le cache). Une panne de Redis le
+      # laisse toujours passer. /healthz n'y compte pas.
+      probes:
+        enabled: true
+        capacity: 60
         period_seconds: 60
   # Client HTTP sortant (NET-02/03, RFC-024). Une clé absente prend la valeur par
   # défaut du contrat.

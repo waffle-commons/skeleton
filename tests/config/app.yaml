@@ -20,6 +20,12 @@ waffle:
     # puis patiente ; tant qu'il existe, /readyz répond 503 alors que PHP sert encore
     # le reste du trafic. Ensuite SIGTERM, et le grace_period de Caddy draine l'en-cours.
     drain_marker: '/tmp/waffle-draining'
+  # Le rapport détaillé de /readyz est servi à la boucle locale sous test
+  # (tests/src/Health/ProbeEndpointsTest.php) ; l'application n'ouvre aucune adresse par défaut.
+  telemetry:
+    metrics:
+      allowed_ips:
+        - '127.0.0.1'
   security:
     level: 10
     csrf:

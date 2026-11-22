@@ -7,6 +7,7 @@ namespace AppTests\Factory;
 use App\Factory\RateLimitFactory;
 use AppTests\AbstractTestCase;
 use AppTests\Fixture\ArrayConfig;
+use AppTests\Fixture\RecordingLogger;
 use AppTests\Fixture\TestRedis;
 use PHPUnit\Framework\Attributes\Test;
 use Psr\Http\Message\ResponseInterface;
@@ -124,6 +125,122 @@ final class RateLimitFactoryTest extends AbstractTestCase
         self::assertSame(200, $limiter->process(self::request('10.1.2.3', $alice), self::handler())->getStatusCode());
         self::assertSame(200, $limiter->process(self::request('10.1.2.3', $bob), self::handler())->getStatusCode());
         self::assertSame(429, $limiter->process(self::request('10.1.2.3', $alice), self::handler())->getStatusCode());
+    }
+
+    /** S-A06-02 : la longueur du préfixe IPv6 compté vient de `ipv6_prefix_length`. */
+    #[Test]
+    public function the_ipv6_prefix_length_comes_from_the_configuration(): void
+    {
+        $network = sprintf('2001:db8:%x:%x', random_int(0, 0xffff), random_int(0, 0xffff));
+        $byAddress = self::limiter($this->config([
+            self::KEY . 'capacity' => 1,
+            self::KEY . 'ipv6_prefix_length' => 128,
+        ]));
+
+        self::assertSame(200, $byAddress->process(self::request($network . '::1'), self::handler())->getStatusCode());
+        self::assertSame(200, $byAddress->process(self::request($network . '::2'), self::handler())->getStatusCode());
+    }
+
+    #[Test]
+    public function by_default_one_ipv6_64_shares_one_bucket(): void
+    {
+        $network = sprintf('2001:db8:%x:%x', random_int(0, 0xffff), random_int(0, 0xffff));
+        $limiter = self::limiter($this->config([self::KEY . 'capacity' => 1]));
+
+        self::assertSame(200, $limiter->process(self::request($network . '::1'), self::handler())->getStatusCode());
+        self::assertSame(429, $limiter->process(self::request($network . '::2'), self::handler())->getStatusCode());
+    }
+
+    /** Un refus laisse une trace : journalisé et compté (S-A09-03 est opt-in). */
+    #[Test]
+    public function a_refusal_is_logged_and_counted(): void
+    {
+        $logger = new RecordingLogger();
+        $metrics = $this->createMock(MetricsRegistryInterface::class);
+        $metrics->expects($this->once())->method('increment')->with(RateLimitMiddleware::DENIALS_METRIC, 1.0, [
+            'mode' => RateLimitMiddleware::DENIAL_MODE_LIMIT,
+        ]);
+        $limiter = RateLimitFactory::middleware(
+            $this->config([self::KEY . 'capacity' => 1]),
+            new SecurityContext(),
+            new ResponseFactory(),
+            $logger,
+            $metrics,
+        );
+        self::assertInstanceOf(RateLimitMiddleware::class, $limiter);
+        $client = self::documentationIp();
+
+        $limiter->process(self::request($client), self::handler());
+        self::assertSame(429, $limiter->process(self::request($client), self::handler())->getStatusCode());
+        self::assertSame(['warning'], $logger->levels);
+    }
+
+    /**
+     * S-A02-09 : un seau propre à /readyz, compté par IP, monté devant les sondes
+     * (RFC-023 interdit d'en cacher le résultat). Les autres chemins n'y comptent pas.
+     */
+    #[Test]
+    public function the_readiness_bucket_limits_readyz_only(): void
+    {
+        $limiter = RateLimitFactory::probes(
+            $this->config([self::KEY . 'probes.capacity' => 1]),
+            new SecurityContext(),
+            new ResponseFactory(),
+            new NullLogger(),
+        );
+        self::assertNotNull($limiter);
+        $client = self::documentationIp();
+        $readyz = static fn(): ServerRequestInterface => new ServerRequestFactory()->createServerRequest(
+            'GET',
+            'https://localhost/readyz',
+            ['REMOTE_ADDR' => $client],
+        );
+
+        self::assertSame(200, $limiter->process($readyz(), self::handler())->getStatusCode());
+        self::assertSame(429, $limiter->process($readyz(), self::handler())->getStatusCode());
+        self::assertSame(200, $limiter->process(self::request($client), self::handler())->getStatusCode());
+        $prefix = $this->prefix;
+        self::assertIsString($prefix);
+        self::assertSame(1, TestRedis::count($prefix . 'probe:'));
+    }
+
+    /** Une panne de Redis ne fait jamais tomber les sondes, même en mode « closed ». */
+    #[Test]
+    public function the_readiness_bucket_always_fails_open(): void
+    {
+        $limiter = RateLimitFactory::probes(
+            new ArrayConfig([
+                self::KEY . 'enabled' => true,
+                self::KEY . 'redis_dsn' => 'redis://127.0.0.1:1',
+                self::KEY . 'on_storage_failure' => 'closed',
+            ]),
+            new SecurityContext(),
+            new ResponseFactory(),
+            new NullLogger(),
+        );
+        self::assertNotNull($limiter);
+
+        $request = new ServerRequestFactory()->createServerRequest('GET', 'https://localhost/readyz', [
+            'REMOTE_ADDR' => self::documentationIp(),
+        ]);
+        self::assertSame(200, $limiter->process($request, self::handler())->getStatusCode());
+    }
+
+    #[Test]
+    public function no_readiness_bucket_when_the_limiter_or_its_probe_bucket_is_off(): void
+    {
+        self::assertNull(RateLimitFactory::probes(
+            new ArrayConfig([self::KEY . 'enabled' => false]),
+            new SecurityContext(),
+            new ResponseFactory(),
+            new NullLogger(),
+        ));
+        self::assertNull(RateLimitFactory::probes(
+            new ArrayConfig([self::KEY . 'enabled' => true, self::KEY . 'probes.enabled' => false]),
+            new SecurityContext(),
+            new ResponseFactory(),
+            new NullLogger(),
+        ));
     }
 
     #[Test]

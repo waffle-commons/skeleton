@@ -22,6 +22,9 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - S-A06-01 (MEDIUM, skeleton).
 - S-W1-03 (LOW, skeleton).
 - S-WA-04 (LOW, skeleton).
+- S-A01-08 (MEDIUM, skeleton).
+- S-A02-09 (LOW, skeleton).
+- S-A06-02 (MEDIUM, skeleton).
 
 ### Fixed
 - M-app-06: the demo token endpoint encodes its JWS segments with `auth`'s `Base64Url::encode()` instead of a local closure.
@@ -35,6 +38,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 ### Changed
 - Development dependency: igor-php `^0.11.0`. `phpunit.xml` drops `cacheResult`, the PHPUnit 12.5 default.
 - `igor.json`: `Psr\` is back among the safe namespaces, which igor's own defaults include.
+- `/waffle-metrics` and the `/readyz` report follow `waffle.telemetry.metrics.token` (`METRICS_TOKEN`) and `waffle.telemetry.metrics.allowed_ips`, empty by default: loopback is no longer allowed unless listed. The APCu metric store is exported as a collector, so `waffle_metrics_series_dropped_total` appears. `/readyz` has its own per-IP bucket (`waffle.security.rate_limit.probes.*`, always fail-open), and every limiter takes `ipv6_prefix_length` from the configuration and logs and counts its refusals.
 - The tests that need a live Redis read `REDIS_DSN` (a non-forced default in `phpunit.xml`), are skipped when it does not answer, and write only under a random `waffle:test:<random>:` prefix they delete afterwards, never under the application's prefixes. The rate limiter and the circuit breaker take that prefix from the new optional `redis_prefix` keys (`waffle.security.rate_limit.redis_prefix`, `waffle.http_client.breaker.redis_prefix`).
 
 ## [0.1.0-beta7] — 2026-11
