@@ -23,12 +23,30 @@
 	# le 2026-10-22 sur 1.13.2. Vérification : scripts/drain-check.sh du monorepo.)
 	shutdown_delay {$CADDY_SHUTDOWN_DELAY:0s}
 	grace_period {$CADDY_GRACE_PERIOD:25s}
+
+	# Lecture bornée de chaque requête : un client lent (en-têtes ou corps envoyés au
+	# compte-gouttes) ne garde pas un thread worker indéfiniment. Caddy n'a pas de délai
+	# par défaut pour le corps, que lit un thread FrankenPHP. Un téléversement légitime
+	# plus lent que 30 s demande d'augmenter CADDY_READ_BODY_TIMEOUT.
+	servers {
+		timeouts {
+			read_header {$CADDY_READ_HEADER_TIMEOUT:10s}
+			read_body {$CADDY_READ_BODY_TIMEOUT:30s}
+			idle {$CADDY_IDLE_TIMEOUT:2m}
+		}
+	}
 }
 
 # Définition du serveur (HTTP/HTTPS géré automatiquement)
 {$SERVER_NAME:localhost} {
 	root * public/
 	encode zstd gzip
+
+	# Corps refusé (413) au-delà de la limite de PHP (post_max_size = 16M, conf.d/app.ini),
+	# avant d'occuper un thread worker.
+	request_body {
+		max_size {$CADDY_MAX_BODY_SIZE:16MiB}
+	}
 
 	# Pendant shutdown_delay, /readyz répond 503 sans passer par PHP, avec le corps public
 	# de ProbeMiddleware : le répartiteur retire l'instance avant la fermeture des ports.

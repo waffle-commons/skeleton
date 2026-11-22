@@ -17,6 +17,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - S-A02-01 (MEDIUM, skeleton).
 - S-A02-11 (LOW, skeleton).
 - S-A02-02 (MEDIUM, skeleton).
+- S-A02-10 (MEDIUM, skeleton).
 
 ### Fixed
 - M-app-07: listener discovery reads each file once through utils' `ClassParser` and checks `#[AsEventListener]` by reflection, so an attribute such as `#[AsEventListener(event: X::class, priority: 5)]` no longer hides its listener.
