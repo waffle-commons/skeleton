@@ -98,4 +98,67 @@ final class RedisPoolFactoryTest extends AbstractTestCase
             self::assertMatchesRegularExpression('/AUTH/', $cause->getMessage());
         }
     }
+
+    #[Test]
+    public function a_dsn_with_an_unknown_scheme_is_refused(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessageMatches('/schéma/');
+
+        RedisPoolFactory::create('http://waffle-redis:6379');
+    }
+
+    /**
+     * `rediss://` exige TLS : le Redis de développement parle en clair, la poignée de
+     * main échoue donc. Une connexion qui aboutit trahirait un repli silencieux en clair.
+     */
+    #[Test]
+    public function a_rediss_dsn_never_falls_back_to_clear_text(): void
+    {
+        $pool = RedisPoolFactory::create('rediss://waffle-redis:6379');
+        // phpredis signale l'échec de la négociation TLS par un avertissement avant
+        // de lever son exception : il est capté ici, et prouve que TLS a été tenté.
+        $warnings = [];
+        set_error_handler(static function (int $level, string $message) use (&$warnings): bool {
+            $warnings[] = $message;
+
+            return true;
+        }, E_WARNING);
+
+        try {
+            $pool->acquire();
+            self::fail('Un serveur qui ne parle pas TLS doit faire échouer l\'emprunt.');
+        } catch (DatabaseException) {
+            self::assertNotSame([], preg_grep('/crypto/', $warnings));
+        } finally {
+            restore_error_handler();
+        }
+    }
+
+    /**
+     * Un utilisateur ACL du DSN part avec son mot de passe (`AUTH utilisateur mot-de-passe`) :
+     * le Redis de développement n'a pas cet utilisateur et répond WRONGPASS.
+     */
+    #[Test]
+    public function the_dsn_user_is_sent_with_its_password(): void
+    {
+        $pool = RedisPoolFactory::create('redis://inconnu:pas-le-bon@waffle-redis:6379');
+
+        try {
+            $pool->acquire();
+            self::fail('Un utilisateur inconnu doit faire échouer l\'emprunt.');
+        } catch (DatabaseException $refus) {
+            $cause = $refus->getPrevious();
+            self::assertInstanceOf(RedisException::class, $cause);
+            self::assertMatchesRegularExpression('/WRONGPASS/', $cause->getMessage());
+        }
+    }
+
+    #[Test]
+    public function the_dsn_is_kept_out_of_stack_traces(): void
+    {
+        $parameter = new \ReflectionParameter([RedisPoolFactory::class, 'create'], 'dsn');
+
+        self::assertNotSame([], $parameter->getAttributes(\SensitiveParameter::class));
+    }
 }
