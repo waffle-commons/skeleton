@@ -63,7 +63,14 @@ waffle:
       period_seconds: 60
       on_storage_failure: 'open'
       trusted_proxies: []
-      redis_dsn: '%env(REDIS_DSN)%'    # redis://[:mot-de-passe@]hôte[:port]
+      redis_dsn: '%env(REDIS_DSN)%'    # redis[s]://[[utilisateur]:mot-de-passe@]hôte[:port]
+      # Seau pré-authentification, compté par IP cliente devant le pont
+      # d'authentification : chaque tentative compte, identifiants refusés compris.
+      # Capacité et période reprennent celles du seau principal quand elles manquent.
+      pre_auth:
+        enabled: true
+        capacity: 120
+        period_seconds: 60
   # Client HTTP sortant (NET-02/03, RFC-024). Une clé absente prend la valeur par
   # défaut du contrat.
   http_client:

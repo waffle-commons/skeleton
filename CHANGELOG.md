@@ -19,6 +19,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - S-A02-02 (MEDIUM, skeleton).
 - S-A02-10 (MEDIUM, skeleton).
 - S-A04-06 (MEDIUM, skeleton).
+- S-A06-01 (MEDIUM, skeleton).
 
 ### Fixed
 - M-app-02: `RedisPoolFactory::create()` marks its DSN `#[\SensitiveParameter]`, so a stack trace never prints the password it may carry.
