@@ -15,6 +15,9 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - Composer 2.11.2 (was 2.10.3) in `docker/Dockerfile` and `create-project.sh`, pinned by digest. It fixes GHSA-jhfp-4ppm-crmm and GHSA-w6hj-6587-3jh5 (high) and GHSA-fm2w-xgf2-f9fh (medium).
 - S-A03-04 (LOW, skeleton).
 
+### Fixed
+- M-app-07: listener discovery reads each file once through utils' `ClassParser` and checks `#[AsEventListener]` by reflection, so an attribute such as `#[AsEventListener(event: X::class, priority: 5)]` no longer hides its listener.
+
 ### Changed
 - Development dependency: igor-php `^0.11.0`. `phpunit.xml` drops `cacheResult`, the PHPUnit 12.5 default.
 - `igor.json`: `Psr\` is back among the safe namespaces, which igor's own defaults include.
