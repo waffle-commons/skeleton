@@ -28,7 +28,6 @@ use Waffle\Commons\Auth\SecurityContext;
 use Waffle\Commons\Auth\Uab\AuthBridgeSigner;
 use Waffle\Commons\Auth\Uab\AuthBridgeVerifier;
 use Waffle\Commons\Cache\Factory\CacheFactory;
-use Waffle\Commons\Cache\Health\CacheHealthCheck;
 use Waffle\Commons\Config\Config;
 use Waffle\Commons\Config\DotEnv;
 use Waffle\Commons\Config\Exception\InvalidConfigurationException;
@@ -57,7 +56,6 @@ use Waffle\Commons\Contracts\Telemetry\NullTracer;
 use Waffle\Commons\Contracts\Telemetry\TracerInterface;
 use Waffle\Commons\Contracts\Validation\ValidatorInterface;
 use Waffle\Commons\Data\Connection\PDOConnectionPool;
-use Waffle\Commons\Data\Health\ConnectionPoolHealthCheck;
 use Waffle\Commons\Data\Middleware\TransactionIsolationMiddleware;
 use Waffle\Commons\Data\Migration\MigrationRunner;
 use Waffle\Commons\ErrorHandler\Middleware\ErrorHandlerMiddleware;
@@ -74,7 +72,6 @@ use Waffle\Commons\HttpClient\Security\SsrfGuard;
 use Waffle\Commons\Log\Channel\LogChannel;
 use Waffle\Commons\Log\StreamLogger;
 use Waffle\Commons\Pipeline\CoreRoutingMiddleware;
-use Waffle\Commons\Pipeline\Health\ReadinessProbe;
 use Waffle\Commons\Pipeline\Middleware\SecureHeadersMiddleware;
 use Waffle\Commons\Pipeline\Middleware\TrustedHostMiddleware;
 use Waffle\Commons\Pipeline\MiddlewareStack;
@@ -378,7 +375,7 @@ final class AppKernelFactory
         //     d'accès de /waffle-metrics.
         $stack->add(middleware: MetricsFactory::probes(
             $config,
-            self::buildReadinessProbe($config, $connectionPool, $rawCache, $metricsRegistry),
+            HealthFactory::readiness($config, $connectionPool, $rawCache, $metricsRegistry),
             $responseFactory,
             $streamFactory,
         ));
@@ -643,31 +640,6 @@ final class AppKernelFactory
         $container->set(MigrationRunner::class, $migrationRunner);
 
         return $cache;
-    }
-
-    /**
-     * Sondes de disponibilité (OPS-01, RFC-023 §3.3) : le pool relationnel toujours ;
-     * le cache seulement s'il est adossé à Redis (un cache mémoire répondrait toujours
-     * « up »). Le cache reçu est le cache brut, pas le décorateur mesuré : une sonde
-     * toutes les quelques secondes fausserait le ratio hits/misses. Les noms listés
-     * dans `waffle.health.required` sont indispensables (RFC-023 §3.2).
-     */
-    private static function buildReadinessProbe(
-        Config $config,
-        ConnectionPoolInterface $pool,
-        CacheInterface $cache,
-        MetricsRegistryInterface $metrics,
-    ): ReadinessProbe {
-        $checks = [new ConnectionPoolHealthCheck($pool)];
-        if ($config->getString('waffle.cache.adapter') === CacheConstant::BACKEND_REDIS) {
-            $checks[] = new CacheHealthCheck($cache);
-        }
-
-        $required = ConfigList::strings($config, 'waffle.health.required');
-
-        // OPS-02 (RFC-023 §5.1) : le hook preStop crée ce marqueur ; tant qu'il existe,
-        // /readyz répond 503 et PHP continue de servir le reste du trafic.
-        return new ReadinessProbe($checks, $required, $metrics, $config->getString(key: 'waffle.health.drain_marker'));
     }
 
     /**

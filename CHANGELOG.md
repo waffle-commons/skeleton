@@ -25,6 +25,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - S-A01-08 (MEDIUM, skeleton).
 - S-A02-09 (LOW, skeleton).
 - S-A06-02 (MEDIUM, skeleton).
+- S-A10-07 (MEDIUM, skeleton).
 
 ### Fixed
 - M-app-06: the demo token endpoint encodes its JWS segments with `auth`'s `Base64Url::encode()` instead of a local closure.
@@ -39,6 +40,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - Development dependency: igor-php `^0.11.0`. `phpunit.xml` drops `cacheResult`, the PHPUnit 12.5 default.
 - `igor.json`: `Psr\` is back among the safe namespaces, which igor's own defaults include.
 - `/waffle-metrics` and the `/readyz` report follow `waffle.telemetry.metrics.token` (`METRICS_TOKEN`) and `waffle.telemetry.metrics.allowed_ips`, empty by default: loopback is no longer allowed unless listed. The APCu metric store is exported as a collector, so `waffle_metrics_series_dropped_total` appears. `/readyz` has its own per-IP bucket (`waffle.security.rate_limit.probes.*`, always fail-open), and every limiter takes `ipv6_prefix_length` from the configuration and logs and counts its refusals.
+- Every new database connection bounds its queries (`waffle.database.statement_timeout_ms`, `DB_STATEMENT_TIMEOUT_MS`, 5000 by default, `0` turns it off): `statement_timeout` under PostgreSQL, `max_execution_time` under MySQL, `max_statement_time` under MariaDB. `/readyz` answers within 2.5 s (`HealthFactory`, which replaces the kernel factory's private builder). PDO offers no MySQL read timeout: the server interrupts the query.
 - The tests that need a live Redis read `REDIS_DSN` (a non-forced default in `phpunit.xml`), are skipped when it does not answer, and write only under a random `waffle:test:<random>:` prefix they delete afterwards, never under the application's prefixes. The rate limiter and the circuit breaker take that prefix from the new optional `redis_prefix` keys (`waffle.security.rate_limit.redis_prefix`, `waffle.http_client.breaker.redis_prefix`).
 
 ## [0.1.0-beta7] — 2026-11

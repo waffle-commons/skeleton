@@ -114,6 +114,41 @@ final class ConnectionPoolFactoryTest extends AbstractTestCase
         }
     }
 
+    /** S-A10-07 : la durée maximale d'une requête SQL, 5 s par défaut, 0 la coupe. */
+    #[Test]
+    public function statement_timeout_defaults_to_five_seconds_and_reads_a_valid_value(): void
+    {
+        self::assertSame(5000, ConnectionPoolFactory::resolveStatementTimeout(self::configWithEnv([])));
+        self::assertSame(
+            0,
+            ConnectionPoolFactory::resolveStatementTimeout(self::configWithEnv(['DB_STATEMENT_TIMEOUT_MS' => '0'])),
+        );
+        self::assertSame(
+            5000,
+            ConnectionPoolFactory::resolveStatementTimeout(self::configWithEnv(['DB_STATEMENT_TIMEOUT_MS' => '-1'])),
+        );
+    }
+
+    /**
+     * Le réglage de session posé sur chaque connexion neuve : PostgreSQL et MySQL en
+     * millisecondes, MariaDB en secondes ; aucun pour SQLite ni quand il est coupé.
+     */
+    #[Test]
+    public function the_statement_timeout_is_set_in_each_engine_dialect(): void
+    {
+        self::assertSame('SET statement_timeout = 2500', ConnectionPoolFactory::statementTimeoutSql('pgsql', 2500));
+        self::assertSame('SET SESSION max_execution_time = 2500', ConnectionPoolFactory::statementTimeoutSql(
+            'mysql',
+            2500,
+        ));
+        self::assertSame('SET SESSION max_statement_time = 2.5', ConnectionPoolFactory::statementTimeoutSql(
+            'mariadb',
+            2500,
+        ));
+        self::assertNull(ConnectionPoolFactory::statementTimeoutSql('sqlite', 2500));
+        self::assertNull(ConnectionPoolFactory::statementTimeoutSql('pgsql', 0));
+    }
+
     /**
      * RFC-023 §3.2 : une base qui ne répond jamais (10.255.255.1 ne répond à aucun
      * SYN) fait échouer l'emprunt dans le délai de connexion, au lieu de bloquer le
