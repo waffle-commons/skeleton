@@ -19,9 +19,24 @@ final class Setup
      * publique. APP_SECRET et WAFFLE_AUTH_SECRET exigent 32 octets ou plus ; en deçà,
      * la production refuse de démarrer et le développement tire un secret différent
      * dans chaque worker, si bien qu'un jeton émis par l'un échoue sur l'autre. La
-     * clé CSRF dérive d'APP_SECRET : WAFFLE_CSRF_SECRET reste vide.
+     * clé CSRF dérive d'APP_SECRET : WAFFLE_CSRF_SECRET reste vide. DB_PASSWORD et
+     * REDIS_PASSWORD protègent les services de développement de docker-compose.yml :
+     * même publiés sur la seule boucle locale, ils n'ont pas de mot de passe connu.
      */
-    private const array SECRET_KEYS = ['APP_SECRET', 'WAFFLE_AUTH_SECRET'];
+    private const array SECRET_KEYS = ['APP_SECRET', 'WAFFLE_AUTH_SECRET', 'DB_PASSWORD', 'REDIS_PASSWORD'];
+
+    /**
+     * Lignes qui embarquent un secret généré : le marqueur public qu'elles portent
+     * prend la valeur tirée pour la clé nommée (le DSN Redis porte son mot de passe).
+     */
+    private const array EMBEDDED_SECRETS = ['REDIS_DSN' => 'REDIS_PASSWORD'];
+
+    /**
+     * Droits des dossiers var/ : lecture et écriture pour leur propriétaire (vous,
+     * ou root dans le conteneur de développement), lecture pour son groupe, rien
+     * pour les autres. L'umask peut encore les restreindre.
+     */
+    private const int VAR_DIRECTORY_MODE = 0o750;
 
     private const string SECRET_PLACEHOLDER = 'ChangeMeInProduction';
 
@@ -36,8 +51,23 @@ final class Setup
      */
     public static function postCreateProject(): void
     {
-        $rootDir = dirname(__DIR__);
+        self::createProject(dirname(__DIR__));
+    }
 
+    /**
+     * Déclenché après "composer install" et "composer update".
+     */
+    public static function postInstall(): void
+    {
+        self::install(dirname(__DIR__));
+    }
+
+    /**
+     * Prépare le projet de `$rootDir` après sa création : `.env` et ses secrets,
+     * dossiers var/, composer.lock versionné.
+     */
+    public static function createProject(string $rootDir): void
+    {
         self::info('🦁 Configuration du skeleton Waffle Commons...');
 
         self::createEnvFile($rootDir);
@@ -49,12 +79,11 @@ final class Setup
     }
 
     /**
-     * Déclenché après "composer install" et "composer update".
+     * Prépare le projet de `$rootDir` après une installation : dossiers var/, et
+     * `.env` avec ses secrets s'il manque.
      */
-    public static function postInstall(): void
+    public static function install(string $rootDir): void
     {
-        $rootDir = dirname(__DIR__);
-
         self::createVarDirectories($rootDir);
 
         // S'assurer que .env existe (sans écraser un fichier existant) : un clone neuf
@@ -102,13 +131,29 @@ final class Setup
         }
 
         $generated = [];
+        $values = [];
         foreach (self::SECRET_KEYS as $key) {
+            $value = bin2hex(random_bytes(32));
             $pattern = '/^' . preg_quote($key . '=' . self::SECRET_PLACEHOLDER, '/') . '$/m';
-            $updated = preg_replace($pattern, $key . '=' . bin2hex(random_bytes(32)), $content, 1);
+            $updated = preg_replace($pattern, $key . '=' . $value, $content, 1);
 
             if ($updated !== null && $updated !== $content) {
                 $content = $updated;
                 $generated[] = $key;
+                $values[$key] = $value;
+            }
+        }
+
+        foreach (self::EMBEDDED_SECRETS as $line => $key) {
+            if (!array_key_exists($key, $values)) {
+                continue;
+            }
+
+            // Le secret est hexadécimal : il entre tel quel dans l'URL du DSN.
+            $pattern = '/^(' . preg_quote($line . '=', '/') . '.*)' . preg_quote(self::SECRET_PLACEHOLDER, '/') . '/m';
+            $updated = preg_replace($pattern, '${1}' . $values[$key], $content, 1);
+            if ($updated !== null) {
+                $content = $updated;
             }
         }
 
@@ -138,13 +183,9 @@ final class Setup
                 continue;
             }
 
-            if (!mkdir($path, 0o777, true) && !is_dir($path)) {
+            if (!mkdir($path, self::VAR_DIRECTORY_MODE, true) && !is_dir($path)) {
                 self::error('Impossible de créer ' . $dir . '.');
-                continue;
             }
-
-            // Inscriptible par l'utilisateur du conteneur, quel qu'il soit (contourne l'umask).
-            chmod($path, 0o777);
         }
 
         self::info(' -> Dossiers var/ garantis présents.');

@@ -37,13 +37,20 @@ services:
 
   # Redis — cache PSR-16 (`waffle.cache.*`, via Predis) et état partagé entre tous les
   # workers : seaux du limiteur de débit (NET-01) et circuits du disjoncteur (NET-03),
-  # via phpredis. L'application s'y connecte via REDIS_DSN=redis://waffle-redis:6379 ;
-  # le port 6379 est aussi exposé sur l'hôte pour les sondes manuelles (redis-cli).
+  # via phpredis. L'application s'y connecte via REDIS_DSN (.env), qui porte le mot de
+  # passe REDIS_PASSWORD généré à la création du projet. Le port 6379 n'est publié que
+  # sur la boucle locale de l'hôte, pour les sondes manuelles (redis-cli) : jamais sur
+  # le réseau de votre poste.
   waffle-redis:
     image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     container_name: waffle-redis
+    # Aucun mot de passe de repli : sans .env, Compose s'arrête et le dit.
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?absent de .env, lancez composer install}"]
+    environment:
+      # redis-cli lit son mot de passe dans REDISCLI_AUTH (sonde de santé, redis-cli manuel).
+      REDISCLI_AUTH: "${REDIS_PASSWORD:?absent de .env, lancez composer install}"
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     healthcheck:
       # Ping de diagnostic pour valider l'état du serveur Redis.
       test: ["CMD", "redis-cli", "ping"]
@@ -54,18 +61,20 @@ services:
 
   # Base de données PostgreSQL — persistance relationnelle (RFC-022).
   # L'application s'y connecte via le nom de service (DB_HOST=waffle-postgres) ;
-  # le port 5432 est aussi exposé sur l'hôte pour les sondes manuelles (psql, IDE).
+  # le port 5432 n'est publié que sur la boucle locale de l'hôte, pour les sondes
+  # manuelles (psql, IDE).
   waffle-postgres:
     image: postgres:17-alpine@sha256:526f86d93c6ea08fd3f1fe5605650cacc781b2c6013169a0ad8f42c7d3d84f32
     container_name: waffle-postgres
     environment:
       # Identifiants de développement local (résolus depuis .env) —
-      # surchargés par l'orchestrateur en production.
+      # surchargés par l'orchestrateur en production. Le mot de passe est généré
+      # à la création du projet ; aucun mot de passe de repli connu.
       POSTGRES_DB: "${DB_NAME:-waffle}"
       POSTGRES_USER: "${DB_USER:-waffle}"
-      POSTGRES_PASSWORD: "${DB_PASSWORD:-waffle}"
+      POSTGRES_PASSWORD: "${DB_PASSWORD:?absent de .env, lancez composer install}"
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       # Volume nommé : les données survivent aux redémarrages du conteneur.
       - waffle-postgres-data:/var/lib/postgresql/data

@@ -14,6 +14,8 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - The Compose services are re-pinned by digest to their current images: Redis 7.4.12 and PostgreSQL 17.12, both security releases.
 - Composer 2.11.2 (was 2.10.3) in `docker/Dockerfile` and `create-project.sh`, pinned by digest. It fixes GHSA-jhfp-4ppm-crmm and GHSA-w6hj-6587-3jh5 (high) and GHSA-fm2w-xgf2-f9fh (medium).
 - S-A03-04 (LOW, skeleton).
+- S-A02-01 (MEDIUM, skeleton).
+- S-A02-11 (LOW, skeleton).
 
 ### Fixed
 - M-app-07: listener discovery reads each file once through utils' `ClassParser` and checks `#[AsEventListener]` by reflection, so an attribute such as `#[AsEventListener(event: X::class, priority: 5)]` no longer hides its listener.

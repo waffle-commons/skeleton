@@ -1,0 +1,62 @@
+<?php
+
+declare(strict_types=1);
+
+namespace AppTests\Setup;
+
+use AppTests\AbstractTestCase;
+use PHPUnit\Framework\Attributes\Test;
+
+/**
+ * La pile de développement (docker-compose.yml) : Redis et PostgreSQL ne sont
+ * publiés que sur la boucle locale de l'hôte, et chacun exige le mot de passe
+ * généré dans .env, sans valeur de repli connue.
+ */
+final class DevComposeTest extends AbstractTestCase
+{
+    #[Test]
+    public function the_data_services_are_published_on_loopback_only(): void
+    {
+        $services = self::services();
+
+        self::assertSame(['127.0.0.1:6379:6379'], $services['waffle-redis']['ports'] ?? null);
+        self::assertSame(['127.0.0.1:5432:5432'], $services['waffle-postgres']['ports'] ?? null);
+    }
+
+    #[Test]
+    public function redis_requires_the_generated_password(): void
+    {
+        $redis = self::services()['waffle-redis'] ?? [];
+
+        self::assertSame(
+            ['redis-server', '--requirepass', '${REDIS_PASSWORD:?' . self::MISSING . '}'],
+            $redis['command'] ?? null,
+        );
+    }
+
+    #[Test]
+    public function postgres_has_no_default_password(): void
+    {
+        $postgres = self::services()['waffle-postgres'] ?? [];
+        $environment = $postgres['environment'] ?? [];
+
+        self::assertIsArray($environment);
+        self::assertSame('${DB_PASSWORD:?' . self::MISSING . '}', $environment['POSTGRES_PASSWORD'] ?? null);
+    }
+
+    private const string MISSING = 'absent de .env, lancez composer install';
+
+    /**
+     * @return array<string, array<string, array<array-key, string>|string>>
+     */
+    private static function services(): array
+    {
+        $compose = yaml_parse_file(dirname(__DIR__, 3) . '/docker-compose.yml');
+        self::assertIsArray($compose);
+        $services = $compose['services'] ?? null;
+        self::assertIsArray($services);
+
+        /** @var array<string, array<string, array<array-key, string>|string>> $services */
+        return $services;
+    }
+}
