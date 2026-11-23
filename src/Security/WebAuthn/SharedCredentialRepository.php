@@ -25,6 +25,9 @@ use Waffle\Commons\Contracts\Auth\WebAuthn\RegisteredCredentialInterface;
  * - {@see SignCountCompareAndSetInterface} : le compteur de signatures avance par
  *   comparaison et remplacement, si bien que deux assertions concurrentes d'un
  *   authentificateur cloné ne passent pas toutes les deux.
+ * - Le compteur ne recule jamais et ne reste jamais sur place, sauf 0 sur un 0
+ *   stocké (S-WA-03) : `updateSignCount()` lève {@see SignCountRegressionException},
+ *   `compareAndSetSignCount()` rend faux.
  */
 final readonly class SharedCredentialRepository implements
     CredentialRepositoryInterface,
@@ -41,8 +44,11 @@ final readonly class SharedCredentialRepository implements
      */
     private const int DIGEST_LENGTH = 40;
 
-    /** Tentatives d'ajout à l'index d'un utilisateur quand une écriture concurrente l'a changé. */
-    private const int INDEX_ATTEMPTS = 8;
+    /**
+     * Tentatives de comparaison et remplacement (index d'un utilisateur, compteur)
+     * quand une écriture concurrente a changé l'entrée.
+     */
+    private const int CAS_ATTEMPTS = 8;
 
     public function __construct(
         private SharedStoreInterface $store,
@@ -90,23 +96,59 @@ final readonly class SharedCredentialRepository implements
         $this->index($credential->userHandle(), $credential->credentialId());
     }
 
-    /** @throws JsonException */
+    /**
+     * Avance le compteur, par comparaison et remplacement contre l'entrée lue : une
+     * écriture concurrente entre la lecture et l'écriture est relue, puis jugée à
+     * nouveau, si bien que le compteur stocké ne recule jamais (S-WA-03).
+     *
+     * @throws SignCountRegressionException Le compteur n'avance pas (contrat), ou
+     *                                      l'entrée a changé sans cesse.
+     * @throws JsonException
+     */
     #[\Override]
     public function updateSignCount(string $credentialId, int $signCount): void
     {
-        $existing = $this->findByCredentialId($credentialId);
-        if ($existing === null) {
-            // Sans effet pour un identifiant inconnu (contrat).
-            return;
+        $key = self::credentialKey($credentialId);
+        for ($attempt = 0; $attempt < self::CAS_ATTEMPTS; $attempt++) {
+            $raw = $this->store->get($key);
+            $existing = self::decode($raw);
+            if ($raw === null || $existing === null || $existing->credentialId() !== $credentialId) {
+                // Sans effet pour un identifiant inconnu (contrat).
+                return;
+            }
+
+            if (!self::advances($existing->signCount(), $signCount)) {
+                throw new SignCountRegressionException(sprintf(
+                    'Le compteur de signatures WebAuthn doit avancer : %d ne remplace pas %d.',
+                    $signCount,
+                    $existing->signCount(),
+                ));
+            }
+
+            if ($this->store->compareAndSwap($key, $raw, self::encode(self::withCount($existing, $signCount)))) {
+                return;
+            }
         }
 
-        $this->store->put(self::credentialKey($credentialId), self::encode(self::withCount($existing, $signCount)));
+        throw new SignCountRegressionException(
+            'Le compteur de signatures WebAuthn a changé sans cesse pendant la mise à jour ; réessayez.',
+        );
     }
 
-    /** @throws JsonException */
+    /**
+     * Refuse lui-même un compteur qui n'avance pas, sans compter sur la vérification
+     * de la bibliothèque (S-WA-03) ; le remplacement reste une seule opération
+     * atomique du stockage (script Lua sur Redis).
+     *
+     * @throws JsonException
+     */
     #[\Override]
     public function compareAndSetSignCount(string $credentialId, int $expectedSignCount, int $signCount): bool
     {
+        if (!self::advances($expectedSignCount, $signCount)) {
+            return false;
+        }
+
         $raw = $this->store->get(self::credentialKey($credentialId));
         $existing = self::decode($raw);
         if (
@@ -133,7 +175,7 @@ final readonly class SharedCredentialRepository implements
     private function index(string $userHandle, string $credentialId): void
     {
         $key = self::userKey($userHandle);
-        for ($attempt = 0; $attempt < self::INDEX_ATTEMPTS; $attempt++) {
+        for ($attempt = 0; $attempt < self::CAS_ATTEMPTS; $attempt++) {
             $raw = $this->store->get($key);
             $ids = self::ids($raw);
             $ids[] = $credentialId;
@@ -149,6 +191,16 @@ final readonly class SharedCredentialRepository implements
         throw new InvalidWebAuthnRegistrationException(
             'L\'index des identifiants WebAuthn a changé sans cesse ; réessayez.',
         );
+    }
+
+    /**
+     * Le compteur avance strictement, sauf 0 sur un 0 stocké : un authentificateur
+     * sans compteur rend 0 à chaque assertion. 0 sur une valeur non nulle n'est
+     * jamais valide (contrat).
+     */
+    private static function advances(int $stored, int $next): bool
+    {
+        return $next > $stored || $next === 0 && $stored === 0;
     }
 
     private static function credentialKey(string $credentialId): string

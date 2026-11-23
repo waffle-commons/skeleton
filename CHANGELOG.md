@@ -35,6 +35,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - S-WA-02 (MEDIUM, skeleton), follow-up.
 - S-A04-07 (LOW, skeleton), follow-up.
 - S-A10-07 (MEDIUM, skeleton), follow-up.
+- S-WA-03 (LOW, skeleton), follow-up: the reference credential repository refuses a signature counter that does not advance (0 over a stored 0 excepted), in `updateSignCount()` and in `compareAndSetSignCount()`.
 
 ### Fixed
 - The shared WebAuthn store and credential repository raise their exception messages in French, like the rest of the skeleton.
