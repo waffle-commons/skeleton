@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace App\Factory;
 
+use Psr\Log\LoggerInterface;
 use RuntimeException;
+use Waffle\Commons\Auth\Exception\MissingAuthSecretException;
+use Waffle\Commons\Auth\Jwt\Key\StaticKeyResolver;
 use Waffle\Commons\Contracts\Auth\Constant as AuthConstant;
 use Waffle\Commons\Contracts\Config\ConfigInterface;
 use Waffle\Commons\Contracts\Constant\Constant;
@@ -34,8 +37,10 @@ final class SecretFactory
 {
     /**
      * Le marqueur public des secrets de `.env.example` (S-A04-07). Il atteint les 32
-     * octets : un projet qui le garde démarre en développement avec une seule clé pour
-     * tous ses workers. La production le refuse par sa valeur, quelle que soit sa clé.
+     * octets : un projet qui le garde démarre en développement avec une seule clé CSRF
+     * pour tous ses workers. Le secret du pont, lui, le voit remplacé par un secret
+     * aléatoire ({@see self::auth()}). La production le refuse par sa valeur, quelle
+     * que soit sa clé.
      */
     public const string PLACEHOLDER = 'ChangeMeInProduction-placeholder-32B';
 
@@ -124,12 +129,20 @@ final class SecretFactory
 
     /**
      * Secret partagé du pont d'authentification (RFC-021 §4.2), toujours explicite.
+     *
+     * Il signe aussi les JWT HS256, dont StaticKeyResolver (auth) refuse une clé trop
+     * pauvre ou le marqueur d'exemple. Hors production, une valeur trop courte ou que ce
+     * résolveur refuserait (le marqueur de `.env.example` compris) vaut absente : un
+     * secret aléatoire propre au processus la remplace, et `$logger` le signale.
      */
-    public static function auth(ConfigInterface $config, string $env): string
+    public static function auth(ConfigInterface $config, string $env, ?LoggerInterface $logger = null): string
     {
         $isProd = self::isProduction($env);
         $candidate = self::read($config, self::AUTH_SECRET_CONFIG_KEY, AuthConstant::SECRET_ENV_KEY);
-        if (self::accepts($candidate, AuthConstant::SECRET_ENV_KEY, $isProd)) {
+        if (
+            self::accepts($candidate, AuthConstant::SECRET_ENV_KEY, $isProd)
+            && ($isProd || self::signsJwt($candidate))
+        ) {
             return $candidate;
         }
 
@@ -142,8 +155,32 @@ final class SecretFactory
             ));
         }
 
+        if ($candidate !== null) {
+            $logger?->warning(sprintf(
+                '%s est ignoré hors production : trop court, ou refusé comme clé JWT HS256 (valeur '
+                . 'd\'exemple, trop peu d\'octets distincts, séquence répétée). Un secret aléatoire '
+                . 'propre au processus le remplace ; générez-en un : openssl rand -hex 32.',
+                AuthConstant::SECRET_ENV_KEY,
+            ));
+        }
+
         // Hors production : les assertions émises ne sont vérifiables que par ce processus.
         return random_bytes(AuthConstant::MIN_SECRET_BYTES);
+    }
+
+    /**
+     * Vrai quand StaticKeyResolver (auth) accepte le secret comme clé HS256 : c'est sa
+     * règle qui juge, jamais une copie qui pourrait diverger.
+     */
+    private static function signsJwt(#[\SensitiveParameter] string $secret): bool
+    {
+        try {
+            new StaticKeyResolver(['HS256' => $secret]);
+        } catch (MissingAuthSecretException) {
+            return false;
+        }
+
+        return true;
     }
 
     /**

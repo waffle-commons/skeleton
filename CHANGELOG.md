@@ -42,6 +42,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - S-WA-03 (LOW, skeleton), follow-up: outside `dev` and `test`, `WebAuthnFactory` refuses to boot on a non-Redis cache (`NonAtomicWebAuthnStoreException`), whose compare-and-swap is a read then a write; the docblocks no longer claim the counter never moves back on that store.
 
 ### Fixed
+- Outside production, `SecretFactory::auth()` treats an auth secret that the JWT key resolver would refuse (the `.env.example` placeholder included) like a missing one: a random per-process secret replaces it, with a warning on the security log, instead of a boot failure.
 - The shared WebAuthn store and credential repository raise their exception messages in French, like the rest of the skeleton.
 - M-app-04: `AppKernelFactory::create()` is split into mount steps (`loadConfig()`, `trustedHosts()`, `mountObservability()`, `mountEdge()`, `mountApplication()`) that share one `KernelAssembly` parameter object (`KernelSettings`, `HttpKit`); its public signature and the stack order are unchanged. A second pass moves the container, PSR-17 kit, settings, HTTP client, secure container, stack and listener steps into their own methods, so `mago lint --only halstead` no longer flags `create()`.
 - M-app-06: the demo token endpoint encodes its JWS segments with `auth`'s `Base64Url::encode()` instead of a local closure.

@@ -140,7 +140,7 @@ final class AppKernelFactory
         // 3-bis. Pont d'Authentification Universel (RFC-021, paquet waffle-commons/auth) :
         // schémas entrants, câblés dans une fabrique dédiée. Le secret est résolu ici
         // une seule fois : il sert aussi à la propagation sortante (étape 4-bis).
-        $authSecret = SecretFactory::auth($config, $env);
+        $authSecret = SecretFactory::auth($config, $env, self::securityLogger());
 
         // 3-ter. Cache PSR-16 (RFC-013), pool de connexions + migration runner (RFC-022).
         //     Construits avant le pont : le magasin de défis WebAuthn vit dans le cache

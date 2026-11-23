@@ -6,9 +6,11 @@ namespace AppTests\Factory;
 
 use App\Factory\SecretFactory;
 use AppTests\AbstractTestCase;
+use AppTests\Fixture\RecordingLogger;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use RuntimeException;
+use Waffle\Commons\Auth\Jwt\Key\StaticKeyResolver;
 use Waffle\Commons\Contracts\Config\ConfigInterface;
 use Waffle\Commons\Contracts\Constant\Constant;
 use Waffle\Commons\Security\Csrf\CsrfTokenManager;
@@ -335,20 +337,66 @@ final class SecretFactoryTest extends AbstractTestCase
             : SecretFactory::csrf($config, Constant::ENV_PROD);
     }
 
+    /**
+     * La clé CSRF ne passe que par CsrfTokenManager, qui n'exige que 32 octets : en
+     * développement, le marqueur garde une seule clé pour tous les workers.
+     */
     #[Test]
-    public function in_development_the_placeholder_is_one_key_for_every_worker(): void
+    public function in_development_the_placeholder_is_one_csrf_key_for_every_worker(): void
     {
         self::assertGreaterThanOrEqual(32, strlen(SecretFactory::PLACEHOLDER));
-        $config = $this->config([
-            'waffle.secret' => SecretFactory::PLACEHOLDER,
-            'waffle.auth.secret' => SecretFactory::PLACEHOLDER,
-        ]);
+        $config = $this->config(['waffle.secret' => SecretFactory::PLACEHOLDER]);
 
-        self::assertSame(SecretFactory::PLACEHOLDER, SecretFactory::auth($config, Constant::ENV_DEV));
-        self::assertSame(
-            SecretFactory::csrf($config, Constant::ENV_DEV),
-            SecretFactory::csrf($config, Constant::ENV_DEV),
-        );
+        $key = SecretFactory::csrf($config, Constant::ENV_DEV);
+        self::assertSame($key, SecretFactory::csrf($config, Constant::ENV_DEV));
+        new CsrfTokenManager(secret: $key);
+    }
+
+    /**
+     * Le secret du pont signe aussi les JWT HS256 : StaticKeyResolver (auth) refuse le
+     * marqueur (« changeme ») et toute clé trop pauvre. En développement, un tel secret
+     * vaut absent : un secret aléatoire propre au processus le remplace, et le journal
+     * le signale, au lieu d'un démarrage qui échoue.
+     *
+     * @return iterable<string, array{string}>
+     */
+    public static function secretsAuthRefuses(): iterable
+    {
+        yield 'le marqueur de .env.example' => [SecretFactory::PLACEHOLDER];
+        yield '32 fois le même caractère' => [str_repeat('a', 32)];
+        yield '32 caractères hexadécimaux (16 octets)' => [bin2hex(random_bytes(16))];
+    }
+
+    #[Test]
+    #[DataProvider('secretsAuthRefuses')]
+    public function in_development_an_auth_secret_auth_would_refuse_falls_back_to_a_random_one(string $refused): void
+    {
+        $logger = new RecordingLogger();
+        $config = $this->config(['waffle.auth.secret' => $refused]);
+
+        $secret = SecretFactory::auth($config, Constant::ENV_DEV, $logger);
+
+        self::assertNotSame($refused, $secret);
+        self::assertSame(32, strlen($secret));
+        new StaticKeyResolver(['HS256' => $secret]);
+        self::assertSame(['warning'], $logger->levels);
+        $message = implode("\n", $logger->messages);
+        self::assertStringContainsString('WAFFLE_AUTH_SECRET', $message);
+        self::assertStringNotContainsString($refused, $message);
+    }
+
+    #[Test]
+    public function in_development_a_usable_auth_secret_is_kept_without_a_warning(): void
+    {
+        $logger = new RecordingLogger();
+        $usable = bin2hex(random_bytes(32));
+
+        self::assertSame($usable, SecretFactory::auth(
+            $this->config(['waffle.auth.secret' => $usable]),
+            Constant::ENV_TEST,
+            $logger,
+        ));
+        self::assertSame([], $logger->levels);
     }
 
     /**
