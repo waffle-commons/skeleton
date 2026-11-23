@@ -34,6 +34,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - S-WA-03 (LOW, skeleton).
 
 ### Fixed
+- M-app-04: `AppKernelFactory::create()` is split into mount steps (`loadConfig()`, `trustedHosts()`, `mountObservability()`, `mountEdge()`, `mountApplication()`) that share one `KernelAssembly` parameter object (`KernelSettings`, `HttpKit`); its public signature and the stack order are unchanged.
 - M-app-06: the demo token endpoint encodes its JWS segments with `auth`'s `Base64Url::encode()` instead of a local closure.
 - M-app-09: `OrderStatus` keeps the `$status` docblock on its property, and `HelloInput` says why it throws the core `ValidationException` (it carries the field) where `RegistrationInput` throws utils' through `Assert`.
 - M-app-05: `AppKernelFactory` drops an always-true `class_exists()` check, an unused pool-size constant and a second registration of the cache, and hands its pool straight to `TransactionIsolationMiddleware`.
