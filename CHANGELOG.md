@@ -40,6 +40,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - S-A04-07 (LOW, skeleton), follow-up: the secret rule is described as what `SecretFactory::isStrong()` enforces (at least 64 hex or 43 base64 characters, 10 distinct, no repeat, no `ChangeMe`), a shape heuristic rather than an entropy measurement; the production refusal message no longer claims random bits.
 - S-A02-08 (LOW, skeleton), follow-up: outside `dev` and `test`, a missing or false `waffle.security.cookie.secure` refuses the boot (`InsecureSessionCookieException`), as an empty `trusted_hosts` does.
 - S-WA-03 (LOW, skeleton), follow-up: outside `dev` and `test`, `WebAuthnFactory` refuses to boot on a non-Redis cache (`NonAtomicWebAuthnStoreException`), whose compare-and-swap is a read then a write; the docblocks no longer claim the counter never moves back on that store.
+- S-WA-03 (LOW, skeleton), follow-up: `waffle.auth.webauthn.enabled` (true by default) switches passkeys off; when false, no WebAuthn route, store, ceremony or authenticator is wired and the non-atomic store guard does not apply, so a production app without passkeys boots on a `file` or `array` cache.
 
 ### Fixed
 - Outside production, `SecretFactory::auth()` treats an auth secret that the JWT key resolver would refuse (the `.env.example` placeholder included) like a missing one: a random per-process secret replaces it, with a warning on the security log, instead of a boot failure.

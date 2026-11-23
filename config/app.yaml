@@ -145,6 +145,11 @@ waffle:
     # origines clientes acceptées (schéma://hôte[:port]). Adaptez à votre domaine
     # de déploiement avant la mise en ligne.
     webauthn:
+      # Active les passkeys : routes de cérémonie, magasins et authenticator. La démo
+      # les livre, d'où true. Une application sans passkeys pose false : rien n'est
+      # câblé, et la production démarre alors sur un cache `file` ou `array`, que le
+      # stockage WebAuthn refuserait sinon (S-WA-03).
+      enabled: true
       rp_id: 'localhost'
       rp_name: 'Waffle Skeleton'
       allowed_origins:

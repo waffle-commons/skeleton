@@ -716,9 +716,14 @@ final class AppKernelFactory
             throw new RuntimeException('Le gestionnaire CSRF manque au conteneur.');
         }
 
-        // Router instancié avec le cache PSR-16 partagé.
-        $router = new Router($a->settings->root . DIRECTORY_SEPARATOR . $controllersPath, $cache);
-        $router->boot(container: $secureContainer);
+        // Router instancié avec le cache PSR-16 partagé. Passkeys désactivées
+        // (`waffle.auth.webauthn.enabled: false`), ses routes WebAuthn sont retirées.
+        $router = WebAuthnFactory::router(
+            $a->settings->config,
+            new Router($a->settings->root . DIRECTORY_SEPARATOR . $controllersPath, $cache)->boot(
+                container: $secureContainer,
+            ),
+        );
 
         // Création du middleware de pont et ajout dans le stack.
         // Il relie le Router au pipeline.
@@ -939,8 +944,9 @@ final class AppKernelFactory
         // AXE6 / AUTH-01 : WebAuthn (passkeys), câblé par WebAuthnFactory : vérification
         // de l'utilisateur `required` par défaut, défis à usage unique et passkeys dans
         // le stockage partagé (Redis avec le cache Redis). Hors dev et test, un cache
-        // sans comparaison atomique refuse le démarrage (S-WA-03).
-        $webAuthn = WebAuthnFactory::register(
+        // sans comparaison atomique refuse le démarrage (S-WA-03). Avec
+        // `waffle.auth.webauthn.enabled: false`, rien n'est câblé : aucun authenticator.
+        $webAuthn = WebAuthnFactory::authenticators(
             $container,
             $config,
             $cache,
@@ -951,7 +957,7 @@ final class AppKernelFactory
         $authBridge = new AuthenticationBridge($securityContext, [
             new AssertionAuthenticator($assertionVerifier),
             new JwtAuthenticator($jwtValidator),
-            $webAuthn,
+            ...$webAuthn,
         ]);
         $container->set(AuthenticationBridgeInterface::class, $authBridge);
 

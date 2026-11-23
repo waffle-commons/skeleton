@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Factory;
 
+use App\Controller\WebAuthnController;
 use App\Exception\NonAtomicWebAuthnStoreException;
+use App\Routing\ExcludingRouter;
 use App\Security\WebAuthn\CacheSharedStore;
 use App\Security\WebAuthn\PlainWriteCredentialRepository;
 use App\Security\WebAuthn\RedisSharedStore;
@@ -16,12 +18,14 @@ use Psr\Log\LoggerInterface;
 use Waffle\Commons\Auth\WebAuthn\WebAuthnAuthenticator;
 use Waffle\Commons\Auth\WebAuthn\WebAuthnCeremony;
 use Waffle\Commons\Auth\WebAuthn\WebAuthnLibAdapter;
+use Waffle\Commons\Contracts\Auth\AuthenticatorInterface;
 use Waffle\Commons\Contracts\Auth\WebAuthn\CredentialRepositoryInterface;
 use Waffle\Commons\Contracts\Cache\CacheInterface;
 use Waffle\Commons\Contracts\Cache\Constant as CacheConstant;
 use Waffle\Commons\Contracts\Config\ConfigInterface;
 use Waffle\Commons\Contracts\Constant\Constant;
 use Waffle\Commons\Contracts\Container\ContainerInterface;
+use Waffle\Commons\Contracts\Routing\RouterInterface;
 
 /**
  * WebAuthn / passkeys du squelette (AXE6 / AUTH-01), hors de l'AppKernelFactory.
@@ -33,6 +37,10 @@ use Waffle\Commons\Contracts\Container\ContainerInterface;
  * référence. Avec `waffle.cache.adapter: redis`, ce stockage est Redis (commandes
  * atomiques, sous `waffle.auth.webauthn.redis_prefix`) ; sinon le cache PSR-16, que
  * seuls les environnements `dev` et `test` acceptent (S-WA-03).
+ *
+ * `waffle.auth.webauthn.enabled: false` coupe le tout : ni routes de cérémonie, ni
+ * magasins, ni authenticator, et donc aucun garde-fou du stockage. Une application de
+ * production sans passkeys démarre alors sur un cache `file` ou `array`.
  */
 final class WebAuthnFactory
 {
@@ -42,7 +50,51 @@ final class WebAuthnFactory
      */
     public const string DEFAULT_USER_VERIFICATION = 'required';
 
+    /** La clé qui active les passkeys ; absente, elle vaut true (la démo les livre). */
+    public const string ENABLED_KEY = 'waffle.auth.webauthn.enabled';
+
     private const string KEY = 'waffle.auth.webauthn.';
+
+    /** Vrai sauf quand `waffle.auth.webauthn.enabled` vaut false. */
+    public static function enabled(ConfigInterface $config): bool
+    {
+        return $config->getBool(self::ENABLED_KEY) ?? true;
+    }
+
+    /**
+     * L'authenticator WebAuthn à placer dans le pont, câblé par {@see self::register()},
+     * ou aucun quand les passkeys sont désactivées : rien n'est alors enregistré.
+     *
+     * @return list<AuthenticatorInterface>
+     *
+     * @throws NonAtomicWebAuthnStoreException Passkeys activées sur un stockage non atomique hors développement.
+     */
+    public static function authenticators(
+        ContainerInterface $container,
+        ConfigInterface $config,
+        CacheInterface $cache,
+        LoggerInterface $logger,
+        string $env = Constant::ENV_PROD,
+    ): array {
+        if (!self::enabled($config)) {
+            return [];
+        }
+
+        return [self::register($container, $config, $cache, $logger, $env)];
+    }
+
+    /**
+     * Le routeur démarré tel quel, ou sans les routes de {@see WebAuthnController} quand
+     * les passkeys sont désactivées : leurs chemins répondent alors 404.
+     */
+    public static function router(ConfigInterface $config, RouterInterface $booted): RouterInterface
+    {
+        if (self::enabled($config)) {
+            return $booted;
+        }
+
+        return ExcludingRouter::of($booted, [WebAuthnController::class]);
+    }
 
     /**
      * Le vérificateur, réglé par `waffle.auth.webauthn.*` : `rp_id`, `rp_name`,

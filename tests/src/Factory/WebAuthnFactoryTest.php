@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace AppTests\Factory;
 
+use App\Controller\HelloController;
+use App\Controller\WebAuthnController;
 use App\Exception\NonAtomicWebAuthnStoreException;
 use App\Factory\WebAuthnFactory;
 use App\Security\WebAuthn\CacheSharedStore;
@@ -23,6 +25,9 @@ use Waffle\Commons\Cache\Adapter\ArrayCache;
 use Waffle\Commons\Container\Container;
 use Waffle\Commons\Contracts\Auth\WebAuthn\CredentialRepositoryInterface;
 use Waffle\Commons\Contracts\Constant\Constant;
+use Waffle\Commons\Contracts\Routing\MatchedRoute;
+use Waffle\Commons\Http\Factory\ServerRequestFactory;
+use Waffle\Commons\Routing\Router;
 
 /**
  * Câblage WebAuthn du squelette (AXE6 / AUTH-01) : la vérification de l'utilisateur
@@ -236,5 +241,91 @@ final class WebAuthnFactoryTest extends AbstractTestCase
             $container->get(CredentialRepositoryInterface::class),
             new \ReflectionProperty(WebAuthnCeremony::class, 'credentials')->getValue($ceremony),
         );
+    }
+
+    /**
+     * S-WA-03 : passkeys désactivées, rien n'est câblé (ni dépôt, ni magasins, ni
+     * cérémonie, ni authenticator) et le garde-fou du stockage ne s'applique pas : la
+     * production démarre sur un cache `file`.
+     */
+    #[Test]
+    public function disabled_passkeys_wire_nothing_and_skip_the_store_guard(): void
+    {
+        $container = new Container();
+
+        $authenticators = WebAuthnFactory::authenticators(
+            $container,
+            new ArrayConfig([WebAuthnFactory::ENABLED_KEY => false, 'waffle.cache.adapter' => 'file']),
+            new ArrayCache(),
+            new RecordingLogger(),
+            Constant::ENV_PROD,
+        );
+
+        self::assertSame([], $authenticators);
+        // Le conteneur résout un nom de classe concret à la demande : seul le contrat
+        // du dépôt dit si register() a câblé quelque chose.
+        self::assertFalse($container->has(CredentialRepositoryInterface::class));
+    }
+
+    /** Activées par défaut (la clé absente vaut true) : un seul authenticator, câblé par register(). */
+    #[Test]
+    public function passkeys_are_enabled_by_default(): void
+    {
+        $container = new Container();
+
+        self::assertTrue(WebAuthnFactory::enabled(new ArrayConfig([])));
+        self::assertCount(1, WebAuthnFactory::authenticators(
+            $container,
+            new ArrayConfig([]),
+            new ArrayCache(),
+            new RecordingLogger(),
+            Constant::ENV_TEST,
+        ));
+        self::assertTrue($container->has(CredentialRepositoryInterface::class));
+    }
+
+    /** Activées sur un stockage non atomique, la production refuse toujours de démarrer. */
+    #[Test]
+    public function enabled_passkeys_keep_the_production_store_guard(): void
+    {
+        $this->expectException(NonAtomicWebAuthnStoreException::class);
+
+        WebAuthnFactory::authenticators(
+            new Container(),
+            new ArrayConfig([WebAuthnFactory::ENABLED_KEY => true, 'waffle.cache.adapter' => 'file']),
+            new ArrayCache(),
+            new RecordingLogger(),
+            Constant::ENV_PROD,
+        );
+    }
+
+    /**
+     * Passkeys désactivées, le routeur perd les routes de WebAuthnController et garde
+     * les autres, dans le même ordre : un chemin de cérémonie tombe sur l'attrape-tout.
+     */
+    #[Test]
+    public function disabled_passkeys_drop_the_webauthn_routes(): void
+    {
+        $booted = new Router(APP_ROOT . '/src/Controller')->boot(new Container());
+        $kept = array_values(array_filter(
+            $booted->getRoutes(),
+            static fn(MatchedRoute $route): bool => $route->className !== WebAuthnController::class,
+        ));
+        self::assertNotSame($kept, $booted->getRoutes());
+
+        $router = WebAuthnFactory::router(new ArrayConfig([WebAuthnFactory::ENABLED_KEY => false]), $booted);
+
+        self::assertSame($router, $router->boot(new Container()));
+        self::assertSame($kept, $router->getRoutes());
+        $match = $router->matchRequest(new ServerRequestFactory()->createServerRequest(
+            'GET',
+            'https://localhost/webauthn/register-start',
+        ));
+        self::assertSame(HelloController::class, $match?->className);
+        self::assertSame('catchAll', $match->method);
+        $hello = $router->matchRequest(new ServerRequestFactory()->createServerRequest('GET', 'https://localhost/'));
+        self::assertSame('index', $hello?->method);
+
+        self::assertSame($booted, WebAuthnFactory::router(new ArrayConfig([]), $booted));
     }
 }
