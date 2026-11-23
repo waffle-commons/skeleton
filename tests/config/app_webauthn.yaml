@@ -10,6 +10,16 @@ waffle:
   security:
     cookie:
       secure: true
+  # La production exige le magasin WebAuthn atomique, donc le cache Redis (S-WA-03) :
+  # celui des tests (REDIS_DSN), sous des préfixes propres à chaque test, que
+  # WebAuthnRoutesTest pose avant le boot et efface ensuite.
+  cache:
+    adapter: 'redis'
+    redis_dsn: '%env(REDIS_DSN)%'
+    prefix: '%env(WAFFLE_TEST_CACHE_PREFIX)%'
+  auth:
+    webauthn:
+      redis_prefix: '%env(WAFFLE_TEST_WEBAUTHN_PREFIX)%'
   database:
     driver: 'sqlite'
     database: ':memory:'

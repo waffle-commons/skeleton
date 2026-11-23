@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace AppTests\Factory;
 
+use App\Exception\NonAtomicWebAuthnStoreException;
 use App\Factory\WebAuthnFactory;
 use App\Security\WebAuthn\CacheSharedStore;
 use App\Security\WebAuthn\RedisSharedStore;
 use App\Security\WebAuthn\SharedChallengeStore;
+use App\Security\WebAuthn\SharedRegistrationStore;
 use App\Security\WebAuthn\SignCountRegressionException;
 use AppTests\AbstractTestCase;
 use AppTests\Fixture\ArrayConfig;
@@ -20,6 +22,7 @@ use Waffle\Commons\Auth\WebAuthn\WebAuthnCeremony;
 use Waffle\Commons\Cache\Adapter\ArrayCache;
 use Waffle\Commons\Container\Container;
 use Waffle\Commons\Contracts\Auth\WebAuthn\CredentialRepositoryInterface;
+use Waffle\Commons\Contracts\Constant\Constant;
 
 /**
  * Câblage WebAuthn du squelette (AXE6 / AUTH-01) : la vérification de l'utilisateur
@@ -61,7 +64,13 @@ final class WebAuthnFactoryTest extends AbstractTestCase
     public function the_challenge_store_survives_the_end_of_request_reset(): void
     {
         $container = new Container();
-        WebAuthnFactory::register($container, new ArrayConfig([]), new ArrayCache(), new RecordingLogger());
+        WebAuthnFactory::register(
+            $container,
+            new ArrayConfig([]),
+            new ArrayCache(),
+            new RecordingLogger(),
+            Constant::ENV_TEST,
+        );
 
         $store = $container->get(SharedChallengeStore::class);
         self::assertInstanceOf(SharedChallengeStore::class, $store);
@@ -82,7 +91,13 @@ final class WebAuthnFactoryTest extends AbstractTestCase
     public function a_registered_passkey_survives_the_end_of_request_reset(): void
     {
         $container = new Container();
-        WebAuthnFactory::register($container, new ArrayConfig([]), new ArrayCache(), new RecordingLogger());
+        WebAuthnFactory::register(
+            $container,
+            new ArrayConfig([]),
+            new ArrayCache(),
+            new RecordingLogger(),
+            Constant::ENV_TEST,
+        );
         $repository = $container->get(CredentialRepositoryInterface::class);
         self::assertInstanceOf(CredentialRepositoryInterface::class, $repository);
 
@@ -110,6 +125,7 @@ final class WebAuthnFactoryTest extends AbstractTestCase
             new ArrayConfig(['waffle.cache.adapter' => 'redis']),
             new ArrayCache(),
             $logger,
+            Constant::ENV_PROD,
         );
 
         self::assertInstanceOf(
@@ -131,7 +147,7 @@ final class WebAuthnFactoryTest extends AbstractTestCase
         $logger = new RecordingLogger();
         $container = new Container();
 
-        WebAuthnFactory::register($container, new ArrayConfig([]), new ArrayCache(), $logger);
+        WebAuthnFactory::register($container, new ArrayConfig([]), new ArrayCache(), $logger, Constant::ENV_TEST);
 
         $repository = $container->get(CredentialRepositoryInterface::class);
         self::assertInstanceOf(CredentialRepositoryInterface::class, $repository);
@@ -161,5 +177,64 @@ final class WebAuthnFactoryTest extends AbstractTestCase
         self::assertInstanceOf(CacheSharedStore::class, WebAuthnFactory::store(new ArrayConfig([
             'waffle.cache.adapter' => 'file',
         ]), new ArrayCache()));
+    }
+
+    /**
+     * S-WA-03 : en production, un stockage sans comparaison atomique (cache `array` ou
+     * `file`) refuse le démarrage : deux assertions concurrentes y feraient reculer le
+     * compteur. Le message renvoie à l'adaptateur redis.
+     */
+    #[Test]
+    public function in_production_a_non_atomic_store_refuses_the_boot(): void
+    {
+        $this->expectException(NonAtomicWebAuthnStoreException::class);
+        $this->expectExceptionMessageMatches('/waffle\.cache\.adapter: redis/');
+
+        WebAuthnFactory::register(
+            new Container(),
+            new ArrayConfig(['waffle.cache.adapter' => 'file']),
+            new ArrayCache(),
+            new RecordingLogger(),
+            'staging',
+        );
+    }
+
+    /** Sans environnement précisé, la fabrique applique les garde-fous de la production. */
+    #[Test]
+    public function without_an_environment_the_production_guard_applies(): void
+    {
+        $this->expectException(NonAtomicWebAuthnStoreException::class);
+
+        WebAuthnFactory::register(new Container(), new ArrayConfig([]), new ArrayCache(), new RecordingLogger());
+    }
+
+    /**
+     * La cérémonie et le contrôleur partagent la même instance : register-start écrit
+     * dans le magasin d'enrôlement que la cérémonie relit, et la cérémonie écrit dans le
+     * dépôt de passkeys que l'authenticator consulte.
+     */
+    #[Test]
+    public function the_ceremony_shares_the_registered_stores(): void
+    {
+        $container = new Container();
+        WebAuthnFactory::register(
+            $container,
+            new ArrayConfig([]),
+            new ArrayCache(),
+            new RecordingLogger(),
+            Constant::ENV_TEST,
+        );
+
+        $ceremony = $container->get(WebAuthnCeremony::class);
+        self::assertInstanceOf(WebAuthnCeremony::class, $ceremony);
+
+        self::assertSame(
+            $container->get(SharedRegistrationStore::class),
+            new \ReflectionProperty(WebAuthnCeremony::class, 'registrations')->getValue($ceremony),
+        );
+        self::assertSame(
+            $container->get(CredentialRepositoryInterface::class),
+            new \ReflectionProperty(WebAuthnCeremony::class, 'credentials')->getValue($ceremony),
+        );
     }
 }

@@ -11,3 +11,9 @@ waffle:
     rate_limit:
       enabled: true
       redis_dsn: 'redis://127.0.0.1:1'
+  # S-WA-03 : la production exige le magasin WebAuthn atomique, donc le cache Redis.
+  # Paresseux, comme les pools : le port 1 n'écoute nulle part, et aucune connexion
+  # n'est ouverte au boot.
+  cache:
+    adapter: 'redis'
+    redis_dsn: 'redis://127.0.0.1:1'

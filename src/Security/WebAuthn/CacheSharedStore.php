@@ -11,9 +11,10 @@ use Waffle\Commons\Contracts\Cache\CacheInterface;
  * tests. PSR-16 n'a pas de commande atomique : la lecture et l'effacement de
  * {@see self::take()} sont deux commandes, et une valeur dont l'effacement échoue
  * n'est pas rendue. Deux workers qui lisent le même défi au même instant pourraient
- * encore le consommer tous les deux : la production adosse ce stockage à Redis
- * ({@see RedisSharedStore}), ce que fait WebAuthnFactory dès que `waffle.cache.adapter`
- * vaut `redis`.
+ * encore le consommer tous les deux, et {@see self::compareAndSwap()} (une lecture,
+ * puis une écriture) laisser passer une écriture concurrente. Ce stockage ne sert
+ * qu'en dev et en test : en production, WebAuthnFactory exige Redis
+ * ({@see RedisSharedStore}, `waffle.cache.adapter: redis`) et refuse sinon de démarrer.
  */
 final readonly class CacheSharedStore implements SharedStoreInterface
 {

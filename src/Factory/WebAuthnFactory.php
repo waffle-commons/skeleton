@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Factory;
 
+use App\Exception\NonAtomicWebAuthnStoreException;
 use App\Security\WebAuthn\CacheSharedStore;
 use App\Security\WebAuthn\PlainWriteCredentialRepository;
 use App\Security\WebAuthn\RedisSharedStore;
@@ -19,6 +20,7 @@ use Waffle\Commons\Contracts\Auth\WebAuthn\CredentialRepositoryInterface;
 use Waffle\Commons\Contracts\Cache\CacheInterface;
 use Waffle\Commons\Contracts\Cache\Constant as CacheConstant;
 use Waffle\Commons\Contracts\Config\ConfigInterface;
+use Waffle\Commons\Contracts\Constant\Constant;
 use Waffle\Commons\Contracts\Container\ContainerInterface;
 
 /**
@@ -29,7 +31,8 @@ use Waffle\Commons\Contracts\Container\ContainerInterface;
  * vivent dans un stockage partagé par tous les workers, jamais en mémoire : les
  * défis d'enrôlement et de connexion (usage unique) et le dépôt de passkeys de
  * référence. Avec `waffle.cache.adapter: redis`, ce stockage est Redis (commandes
- * atomiques, sous `waffle.auth.webauthn.redis_prefix`) ; sinon le cache PSR-16.
+ * atomiques, sous `waffle.auth.webauthn.redis_prefix`) ; sinon le cache PSR-16, que
+ * seuls les environnements `dev` et `test` acceptent (S-WA-03).
  */
 final class WebAuthnFactory
 {
@@ -78,15 +81,28 @@ final class WebAuthnFactory
      * (qui rejoue les options d'enrôlement côté serveur), puis rend l'authenticator
      * qui vérifie l'assertion entrante. `$logger` reçoit l'avertissement de
      * l'authenticator quand un dépôt n'offre pas la comparaison atomique du compteur.
+     *
+     * S-WA-03 : hors développement (`$env` autre que `dev` et `test`, la production par
+     * défaut), un stockage sans comparaison atomique refuse le démarrage ; en `dev` et
+     * `test`, le cache PSR-16 sert, avec l'avertissement de l'authenticator.
+     *
+     * @throws NonAtomicWebAuthnStoreException Un stockage non atomique hors développement.
      */
     public static function register(
         ContainerInterface $container,
         ConfigInterface $config,
         CacheInterface $cache,
         LoggerInterface $logger,
+        string $env = Constant::ENV_PROD,
     ): WebAuthnAuthenticator {
         $verifier = self::verifier($config);
         $store = self::store($config, $cache);
+        if (!$store instanceof RedisSharedStore && SecretFactory::isProduction($env)) {
+            throw NonAtomicWebAuthnStoreException::forAdapter(
+                $config->getString('waffle.cache.adapter') ?? CacheConstant::BACKEND_ARRAY,
+            );
+        }
+
         $shared = new SharedCredentialRepository($store);
         $credentials = self::credentials($store, $shared);
         $challenges = new SharedChallengeStore($store);
@@ -102,9 +118,10 @@ final class WebAuthnFactory
 
     /**
      * S-WA-03 : le dépôt ne promet la comparaison atomique du compteur que sur Redis
-     * (script Lua). Sur le cache PSR-16, qui lit puis écrit, il ne la promet pas :
-     * l'authenticator le signale dans le journal et écrit le compteur par
-     * `updateSignCount()`, qui refuse tout recul.
+     * (script Lua). Sur le cache PSR-16 (dev et test seulement), qui lit puis écrit, il
+     * ne la promet pas : l'authenticator le signale dans le journal et écrit le compteur
+     * par `updateSignCount()`, qui refuse un compteur qui n'avance pas sur la valeur lue,
+     * sans empêcher une écriture concurrente de le faire reculer.
      */
     private static function credentials(
         SharedStoreInterface $store,

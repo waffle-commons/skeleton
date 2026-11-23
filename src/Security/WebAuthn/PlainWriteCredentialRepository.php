@@ -17,8 +17,10 @@ use Waffle\Commons\Contracts\Auth\WebAuthn\RegisteredCredentialInterface;
  * Ce dépôt délègue tout à {@see SharedCredentialRepository}, mais n'implémente pas
  * `SignCountCompareAndSetInterface` : il ne promet pas une atomicité qu'il n'a pas.
  * L'authenticator le voit, l'écrit dans le journal au démarrage du worker, puis
- * avance le compteur par `updateSignCount()`, qui refuse tout recul. La production
- * adosse WebAuthn à Redis (`waffle.cache.adapter: redis`), où le dépôt complet sert.
+ * avance le compteur par `updateSignCount()`, qui refuse un compteur qui n'avance pas
+ * sur la valeur lue, sans empêcher une écriture concurrente de le faire reculer. Il ne
+ * sert donc qu'en dev et en test : la production exige Redis
+ * (`waffle.cache.adapter: redis`, sinon le démarrage est refusé), où le dépôt complet sert.
  */
 final readonly class PlainWriteCredentialRepository implements CredentialRepositoryInterface
 {

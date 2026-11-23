@@ -39,6 +39,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - S-WA-03 (LOW, skeleton), follow-up: on a non-Redis cache, `WebAuthnFactory` registers `PlainWriteCredentialRepository`, which does not claim `SignCountCompareAndSetInterface` (the PSR-16 store reads then writes), so the authenticator logs its clone-detection warning and advances the counter through the monotonic `updateSignCount()`; on Redis the repository keeps its atomic compare-and-set.
 - S-A04-07 (LOW, skeleton), follow-up: the secret rule is described as what `SecretFactory::isStrong()` enforces (at least 64 hex or 43 base64 characters, 10 distinct, no repeat, no `ChangeMe`), a shape heuristic rather than an entropy measurement; the production refusal message no longer claims random bits.
 - S-A02-08 (LOW, skeleton), follow-up: outside `dev` and `test`, a missing or false `waffle.security.cookie.secure` refuses the boot (`InsecureSessionCookieException`), as an empty `trusted_hosts` does.
+- S-WA-03 (LOW, skeleton), follow-up: outside `dev` and `test`, `WebAuthnFactory` refuses to boot on a non-Redis cache (`NonAtomicWebAuthnStoreException`), whose compare-and-swap is a read then a write; the docblocks no longer claim the counter never moves back on that store.
 
 ### Fixed
 - The shared WebAuthn store and credential repository raise their exception messages in French, like the rest of the skeleton.

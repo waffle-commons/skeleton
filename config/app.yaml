@@ -154,7 +154,8 @@ waffle:
       user_verification: 'required'
       # Les défis (usage unique) et les passkeys de démonstration vivent dans un stockage
       # partagé par tous les workers : Redis quand `cache.adapter` vaut redis (commandes
-      # atomiques, sous ce préfixe), le cache PSR-16 sinon.
+      # atomiques, sous ce préfixe), le cache PSR-16 sinon, en dev et test seulement :
+      # ailleurs, un cache non atomique refuse le démarrage (S-WA-03).
       redis_prefix: 'waffle:webauthn:'
     # Hôtes autorisés à recevoir l'assertion sortante X-Wfl-Assert-User via le
     # client HTTP décoré (RFC-021 §4.7). Vide ⇒ aucune propagation sortante.

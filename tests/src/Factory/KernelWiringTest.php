@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace AppTests\Factory;
 
 use App\Exception\InsecureSessionCookieException;
+use App\Exception\NonAtomicWebAuthnStoreException;
 use App\Factory\AppKernelFactory;
 use App\Kernel;
 use App\Middleware\OnlyOnPathsMiddleware;
@@ -109,6 +110,19 @@ final class KernelWiringTest extends AbstractTestCase
         $this->expectExceptionMessageMatches('/waffle\.security\.cookie\.secure/');
 
         AppKernelFactory::create(env: 'insecure', debug: false);
+    }
+
+    /**
+     * S-WA-03 : en production, le kernel ne démarre pas sur un cache sans comparaison
+     * atomique (tests/config/app_nonatomic.yaml garde le cache `array`) : le compteur
+     * de signatures WebAuthn pourrait y reculer.
+     */
+    #[Test]
+    public function outside_development_the_kernel_refuses_to_boot_on_a_non_atomic_webauthn_store(): void
+    {
+        $this->expectException(NonAtomicWebAuthnStoreException::class);
+
+        AppKernelFactory::create(env: 'nonatomic', debug: false);
     }
 
     /**

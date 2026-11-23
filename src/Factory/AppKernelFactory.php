@@ -154,7 +154,7 @@ final class AppKernelFactory
             $connectionTracker,
         );
 
-        $authBridge = self::wireUniversalAuthBridge($container, $config, $authSecret, $rawCache);
+        $authBridge = self::wireUniversalAuthBridge($container, $config, $authSecret, $rawCache, $env);
 
         // 3. Instanciation de Security (paquet waffle-commons/security).
         $security = new Security($config);
@@ -919,6 +919,7 @@ final class AppKernelFactory
         #[\SensitiveParameter]
         string $authSecret,
         CacheInterface $cache,
+        string $env,
     ): AuthenticationBridgeInterface {
         $securityContext = new SecurityContext();
         $container->set(SecurityContextInterface::class, $securityContext);
@@ -937,12 +938,14 @@ final class AppKernelFactory
 
         // AXE6 / AUTH-01 : WebAuthn (passkeys), câblé par WebAuthnFactory : vérification
         // de l'utilisateur `required` par défaut, défis à usage unique et passkeys dans
-        // le stockage partagé (Redis avec le cache Redis).
+        // le stockage partagé (Redis avec le cache Redis). Hors dev et test, un cache
+        // sans comparaison atomique refuse le démarrage (S-WA-03).
         $webAuthn = WebAuthnFactory::register(
             $container,
             $config,
             $cache,
             new StreamLogger(channel: LogChannel::SECURITY),
+            $env,
         );
 
         $authBridge = new AuthenticationBridge($securityContext, [

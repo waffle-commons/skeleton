@@ -13,6 +13,7 @@ use App\Security\WebAuthn\SharedRegistrationStore;
 use AppTests\AbstractTestCase;
 use AppTests\Fixture\ArrayConfig;
 use AppTests\Fixture\RecordingRegistrationStore;
+use AppTests\Fixture\TestRedis;
 use PHPUnit\Framework\Attributes\Test;
 use Psr\Http\Message\ResponseInterface;
 use Waffle\Commons\Auth\WebAuthn\WebAuthnAuthenticator;
@@ -27,15 +28,30 @@ use Waffle\Commons\Http\Factory\StreamFactory;
  * (S-WA-02) : le pont d'authentification passe avant le routage, il ne doit donc
  * jamais prendre la fin d'enrôlement pour une connexion. Environnement `webauthn`
  * (tests/config/app_webauthn.yaml), sous les garde-fous de la production : les
- * secrets sont tirés pour le test et effacés ensuite.
+ * secrets sont tirés pour le test et effacés ensuite. La production exige le magasin
+ * Redis (S-WA-03) : le cache et le magasin WebAuthn écrivent sous des préfixes
+ * `waffle:test:<hasard>:` propres au test, effacés ensuite ({@see TestRedis}).
  */
 final class WebAuthnRoutesTest extends AbstractTestCase
 {
     private const string ENV = 'webauthn';
 
+    private const string CACHE_PREFIX_ENV = 'WAFFLE_TEST_CACHE_PREFIX';
+
+    private const string WEBAUTHN_PREFIX_ENV = 'WAFFLE_TEST_WEBAUTHN_PREFIX';
+
+    private string $cachePrefix = '';
+
+    private string $webAuthnPrefix = '';
+
     #[\Override]
     protected function setUp(): void
     {
+        TestRedis::dsn();
+        $this->cachePrefix = TestRedis::prefix();
+        $this->webAuthnPrefix = TestRedis::prefix();
+        putenv(self::CACHE_PREFIX_ENV . '=' . $this->cachePrefix);
+        putenv(self::WEBAUTHN_PREFIX_ENV . '=' . $this->webAuthnPrefix);
         putenv('APP_SECRET=' . bin2hex(random_bytes(32)));
         putenv('WAFFLE_AUTH_SECRET=' . bin2hex(random_bytes(32)));
     }
@@ -45,6 +61,42 @@ final class WebAuthnRoutesTest extends AbstractTestCase
     {
         putenv('APP_SECRET');
         putenv('WAFFLE_AUTH_SECRET');
+        putenv(self::CACHE_PREFIX_ENV);
+        putenv(self::WEBAUTHN_PREFIX_ENV);
+        if ($this->cachePrefix !== '') {
+            TestRedis::purge($this->cachePrefix);
+            TestRedis::purge($this->webAuthnPrefix);
+        }
+    }
+
+    /**
+     * Le câblage de WebAuthnFactory lui-même, sans magasin remplacé : register-start
+     * garde ses options dans le magasin Redis partagé, la cérémonie les y relit et les
+     * consomme ; le rejeu ne les retrouve plus.
+     */
+    #[Test]
+    public function the_factory_wiring_shares_the_registration_store_with_the_ceremony(): void
+    {
+        $kernel = AppKernelFactory::create(env: self::ENV);
+        $kernel->boot()->configure();
+        $pending = $this->webAuthnPrefix . 'registration_';
+
+        $started = self::post($kernel, '/webauthn/register-start', [], '');
+        self::assertSame(200, $started->getStatusCode());
+        $ceremonyId = self::ceremonyId($started);
+        self::assertSame(1, TestRedis::count($pending . $ceremonyId));
+
+        $headers = [WebAuthnController::REGISTRATION_HEADER => $ceremonyId];
+        $finished = self::post($kernel, '/webauthn/register-finish', $headers, '{"id":"inconnu","type":"public-key"}');
+        self::assertSame(400, $finished->getStatusCode());
+        // La cérémonie a lu et consommé les options gardées par register-start.
+        self::assertSame(0, TestRedis::count($pending . $ceremonyId));
+
+        $replayed = self::post($kernel, '/webauthn/register-finish', $headers, '{"id":"inconnu","type":"public-key"}');
+        self::assertSame(400, $replayed->getStatusCode());
+        self::assertSame(0, TestRedis::count($this->webAuthnPrefix . 'cred_'));
+
+        $kernel->reset();
     }
 
     #[Test]

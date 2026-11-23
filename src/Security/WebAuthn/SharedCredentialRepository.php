@@ -25,9 +25,13 @@ use Waffle\Commons\Contracts\Auth\WebAuthn\RegisteredCredentialInterface;
  * - {@see SignCountCompareAndSetInterface} : le compteur de signatures avance par
  *   comparaison et remplacement, si bien que deux assertions concurrentes d'un
  *   authentificateur cloné ne passent pas toutes les deux.
- * - Le compteur ne recule jamais et ne reste jamais sur place, sauf 0 sur un 0
- *   stocké (S-WA-03) : `updateSignCount()` lève {@see SignCountRegressionException},
- *   `compareAndSetSignCount()` rend faux.
+ * - Chaque écriture refuse un compteur qui n'avance pas sur la valeur lue, sauf 0
+ *   sur un 0 stocké (S-WA-03) : `updateSignCount()` lève
+ *   {@see SignCountRegressionException}, `compareAndSetSignCount()` rend faux. Sur
+ *   Redis ({@see RedisSharedStore}, comparaison atomique), le compteur stocké ne
+ *   recule donc jamais. Sur le cache PSR-16 ({@see CacheSharedStore}, dev et test
+ *   seulement), la comparaison est une lecture puis une écriture : une écriture
+ *   concurrente glissée entre les deux peut encore le faire reculer.
  */
 final readonly class SharedCredentialRepository implements
     CredentialRepositoryInterface,
@@ -97,9 +101,11 @@ final readonly class SharedCredentialRepository implements
     }
 
     /**
-     * Avance le compteur, par comparaison et remplacement contre l'entrée lue : une
-     * écriture concurrente entre la lecture et l'écriture est relue, puis jugée à
-     * nouveau, si bien que le compteur stocké ne recule jamais (S-WA-03).
+     * Avance le compteur, par comparaison et remplacement contre l'entrée lue : sur
+     * un stockage atomique (Redis), une écriture concurrente entre la lecture et
+     * l'écriture est relue, puis jugée à nouveau, si bien que le compteur stocké ne
+     * recule jamais (S-WA-03). Sur le cache PSR-16, le remplacement n'est pas atomique
+     * et cette garantie ne tient pas.
      *
      * @throws SignCountRegressionException Le compteur n'avance pas (contrat), ou
      *                                      l'entrée a changé sans cesse.
