@@ -204,9 +204,10 @@ final class SecretFactory
      * arrête le démarrage ; hors production, il cède la place à la dérivation, et
      * `$logger` le signale.
      *
-     * Deux clés égales, ou une clé égale à WAFFLE_AUTH_SECRET, arrêtent le démarrage en
+     * Deux clés égales, une clé égale à WAFFLE_AUTH_SECRET, ou une clé du pont (la racine
+     * comprise) égale à APP_SECRET ou à WAFFLE_CSRF_SECRET, arrêtent le démarrage en
      * production et sont signalées ailleurs ({@see AuthKeySeparation}), hors le repli
-     * d'interopérabilité de la clé d'assertion.
+     * d'interopérabilité de la clé d'assertion (racine et assertion seulement).
      *
      * @throws WeakSecretException En production, un secret que la règle refuse.
      * @throws SharedAuthKeyException En production, deux clés égales.
@@ -229,15 +230,34 @@ final class SecretFactory
             oauthTransaction: $key(self::AUTH_OAUTH_TRANSACTION_KEY_INFO),
         );
 
-        // S-A04-03 : deux usages ne partagent jamais une clé, ni avec la racine.
+        // S-A04-03 : deux usages ne partagent jamais une clé, ni avec la racine ; aucune
+        // clé du pont, la racine comprise, ne vaut un secret de l'application renseigné
+        // (valeur brute, telle que lue).
+        $applicationSecrets = [];
+        foreach ([
+            self::APP_SECRET_ENV_KEY => self::read($config, self::APP_SECRET_CONFIG_KEY, self::APP_SECRET_ENV_KEY),
+            CsrfConstant::SECRET_ENV_KEY => self::read(
+                $config,
+                self::CSRF_SECRET_CONFIG_KEY,
+                CsrfConstant::SECRET_ENV_KEY,
+            ),
+        ] as $envKey => $value) {
+            if ($value === null) {
+                continue;
+            }
+
+            $applicationSecrets[$envKey] = $value;
+        }
+
         AuthKeySeparation::check(
             $config,
-            $root,
             [
+                AuthConstant::SECRET_ENV_KEY => $root,
                 self::AUTH_ASSERTION_ENV_KEY => $keys->assertion,
                 self::AUTH_JWT_ENV_KEY => $keys->jwt,
                 self::AUTH_OAUTH_ENV_KEY => $keys->oauthTransaction,
             ],
+            $applicationSecrets,
             $isProd,
             $logger,
         );

@@ -143,11 +143,14 @@ waffle:
     # fail-closed, RFC-021 §4.2). NE COMMITTEZ JAMAIS la valeur : renseignez-la
     # dans votre .env local ou votre manifeste de déploiement.
     secret: '%env(WAFFLE_AUTH_SECRET)%'
-    # Deux clés du pont égales, ou un secret propre à un usage égal à WAFFLE_AUTH_SECRET,
-    # refusent le démarrage en production (S-A04-03). Seule exception : true laisse la
-    # clé d'assertion valoir le secret brut, pour un pair du pont qui signe encore ses
-    # assertions avec lui (posez alors WAFFLE_AUTH_ASSERTION_SECRET à la même valeur).
-    # Le journal le rappelle à chaque démarrage ; revenez à false dès que ce pair dérive.
+    # Deux clés du pont égales, un secret propre à un usage égal à WAFFLE_AUTH_SECRET,
+    # ou une clé du pont (WAFFLE_AUTH_SECRET compris) égale à APP_SECRET ou à
+    # WAFFLE_CSRF_SECRET, refusent le démarrage en production (S-A04-03) ; en dev et en
+    # test, le journal l'annonce. Seule exception : true laisse la clé d'assertion
+    # valoir le secret brut, pour un pair du pont qui signe encore ses assertions avec
+    # lui (posez alors WAFFLE_AUTH_ASSERTION_SECRET à la même valeur). Elle ne couvre
+    # jamais APP_SECRET ni WAFFLE_CSRF_SECRET. Le journal la rappelle à chaque
+    # démarrage ; revenez à false dès que ce pair dérive.
     legacy_raw_assertion_key: false
     # Identifiant de tenant estampillé dans chaque assertion sortante (`ten`).
     tenant: 'skeleton'

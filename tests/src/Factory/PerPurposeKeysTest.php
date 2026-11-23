@@ -56,12 +56,15 @@ final class PerPurposeKeysTest extends AbstractTestCase
         parent::tearDown();
     }
 
-    /** Les quatre usages reçoivent quatre clés, même quand les deux racines coïncident. */
+    /**
+     * Les quatre usages reçoivent quatre clés. Les deux racines diffèrent : une racine du
+     * pont égale à APP_SECRET refuse le démarrage en production (AuthKeySeparationTest).
+     */
     #[Test]
     public function every_purpose_gets_its_own_key(): void
     {
         $root = self::strong('racine');
-        $config = new ArrayConfig(['waffle.secret' => $root, 'waffle.auth.secret' => $root]);
+        $config = new ArrayConfig(['waffle.secret' => self::strong('application'), 'waffle.auth.secret' => $root]);
 
         $keys = SecretFactory::authKeys($config, Constant::ENV_PROD);
         $all = [...self::keysOf($keys), 'csrf' => SecretFactory::csrf($config, Constant::ENV_PROD)];
@@ -149,14 +152,15 @@ final class PerPurposeKeysTest extends AbstractTestCase
     public function the_csrf_secret_and_the_auth_keys_are_independent(): void
     {
         $root = self::strong('racine');
-        $plain = new ArrayConfig(['waffle.secret' => $root, 'waffle.auth.secret' => $root]);
+        $application = self::strong('application');
+        $plain = new ArrayConfig(['waffle.secret' => $application, 'waffle.auth.secret' => $root]);
         $withCsrf = new ArrayConfig([
-            'waffle.secret' => $root,
+            'waffle.secret' => $application,
             'waffle.auth.secret' => $root,
             'waffle.security.csrf.secret' => bin2hex(random_bytes(32)),
         ]);
         $withJwt = new ArrayConfig([
-            'waffle.secret' => $root,
+            'waffle.secret' => $application,
             'waffle.auth.secret' => $root,
             'waffle.auth.jwt.secret' => bin2hex(random_bytes(32)),
         ]);
