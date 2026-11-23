@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Factory;
 
+use App\Exception\SharedAuthKeyException;
 use App\Exception\WeakSecretException;
 use Psr\Log\LoggerInterface;
 use RuntimeException;
@@ -74,10 +75,17 @@ final class SecretFactory
      * dérivation de cet usage seul : clé de configuration => variable d'environnement.
      */
     private const array AUTH_PURPOSE_OVERRIDES = [
-        self::AUTH_ASSERTION_KEY_INFO => ['waffle.auth.assertion_secret', 'WAFFLE_AUTH_ASSERTION_SECRET'],
-        self::AUTH_JWT_KEY_INFO => ['waffle.auth.jwt.secret', 'WAFFLE_AUTH_JWT_SECRET'],
-        self::AUTH_OAUTH_TRANSACTION_KEY_INFO => ['waffle.auth.oauth.transaction_secret', 'WAFFLE_AUTH_OAUTH_SECRET'],
+        self::AUTH_ASSERTION_KEY_INFO => ['waffle.auth.assertion_secret', self::AUTH_ASSERTION_ENV_KEY],
+        self::AUTH_JWT_KEY_INFO => ['waffle.auth.jwt.secret', self::AUTH_JWT_ENV_KEY],
+        self::AUTH_OAUTH_TRANSACTION_KEY_INFO => ['waffle.auth.oauth.transaction_secret', self::AUTH_OAUTH_ENV_KEY],
     ];
+
+    /** S-A04-03 : les variables d'environnement des secrets propres à un usage. */
+    public const string AUTH_ASSERTION_ENV_KEY = 'WAFFLE_AUTH_ASSERTION_SECRET';
+
+    public const string AUTH_JWT_ENV_KEY = 'WAFFLE_AUTH_JWT_SECRET';
+
+    public const string AUTH_OAUTH_ENV_KEY = 'WAFFLE_AUTH_OAUTH_SECRET';
 
     /**
      * Les seuls environnements de développement : tout autre nom (`prod`, `staging`,
@@ -195,7 +203,12 @@ final class SecretFactory
      * arrête le démarrage ; hors production, il cède la place à la dérivation, et
      * `$logger` le signale.
      *
+     * Deux clés égales, ou une clé égale à WAFFLE_AUTH_SECRET, arrêtent le démarrage en
+     * production et sont signalées ailleurs ({@see AuthKeySeparation}), hors le repli
+     * d'interopérabilité de la clé d'assertion.
+     *
      * @throws WeakSecretException En production, un secret que la règle refuse.
+     * @throws SharedAuthKeyException En production, deux clés égales.
      */
     public static function authKeys(ConfigInterface $config, string $env, ?LoggerInterface $logger = null): AuthKeys
     {
@@ -209,12 +222,26 @@ final class SecretFactory
                 $info,
             )
         );
-
-        return new AuthKeys(
+        $keys = new AuthKeys(
             assertion: $key(self::AUTH_ASSERTION_KEY_INFO),
             jwt: $key(self::AUTH_JWT_KEY_INFO),
             oauthTransaction: $key(self::AUTH_OAUTH_TRANSACTION_KEY_INFO),
         );
+
+        // S-A04-03 : deux usages ne partagent jamais une clé, ni avec la racine.
+        AuthKeySeparation::check(
+            $config,
+            $root,
+            [
+                self::AUTH_ASSERTION_ENV_KEY => $keys->assertion,
+                self::AUTH_JWT_ENV_KEY => $keys->jwt,
+                self::AUTH_OAUTH_ENV_KEY => $keys->oauthTransaction,
+            ],
+            $isProd,
+            $logger,
+        );
+
+        return $keys;
     }
 
     /**
