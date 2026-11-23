@@ -6,6 +6,7 @@ namespace AppTests\Factory;
 
 use App\Exception\InsecureSessionCookieException;
 use App\Exception\NonAtomicWebAuthnStoreException;
+use App\Exception\UnusableAuthSecretException;
 use App\Factory\AppKernelFactory;
 use App\Kernel;
 use App\Middleware\OnlyOnPathsMiddleware;
@@ -123,6 +124,22 @@ final class KernelWiringTest extends AbstractTestCase
         $this->expectException(NonAtomicWebAuthnStoreException::class);
 
         AppKernelFactory::create(env: 'nonatomic', debug: false);
+    }
+
+    /**
+     * S-A04-07 : en production, un WAFFLE_AUTH_SECRET qui passe la règle de forme mais que
+     * StaticKeyResolver (auth) refuserait arrête le démarrage sur notre message français,
+     * jamais sur l'exception anglaise d'auth.
+     */
+    #[Test]
+    public function outside_development_the_kernel_refuses_in_french_an_auth_secret_auth_would_refuse(): void
+    {
+        putenv('WAFFLE_AUTH_SECRET=' . SecretFactoryTest::keyWithAHiddenRepeat());
+
+        $this->expectException(UnusableAuthSecretException::class);
+        $this->expectExceptionMessageMatches('/WAFFLE_AUTH_SECRET .*refusé comme clé JWT HS256/');
+
+        AppKernelFactory::create(env: self::ENV, debug: false);
     }
 
     /**

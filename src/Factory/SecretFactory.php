@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Factory;
 
+use App\Exception\UnusableAuthSecretException;
 use Psr\Log\LoggerInterface;
 use RuntimeException;
 use Waffle\Commons\Auth\Exception\MissingAuthSecretException;
@@ -133,17 +134,25 @@ final class SecretFactory
      * Il signe aussi les JWT HS256, dont StaticKeyResolver (auth) refuse une clé trop
      * pauvre ou le marqueur d'exemple. Hors production, une valeur trop courte ou que ce
      * résolveur refuserait (le marqueur de `.env.example` compris) vaut absente : un
-     * secret aléatoire propre au processus la remplace, et `$logger` le signale.
+     * secret aléatoire propre au processus la remplace, et `$logger` le signale. En
+     * production, une valeur de bonne forme ({@see self::isStrong()}) que ce résolveur
+     * refuserait arrête le démarrage, en français et sans la valeur (S-A04-07).
+     *
+     * @throws UnusableAuthSecretException En production, un secret que StaticKeyResolver refuserait.
      */
     public static function auth(ConfigInterface $config, string $env, ?LoggerInterface $logger = null): string
     {
         $isProd = self::isProduction($env);
         $candidate = self::read($config, self::AUTH_SECRET_CONFIG_KEY, AuthConstant::SECRET_ENV_KEY);
-        if (
-            self::accepts($candidate, AuthConstant::SECRET_ENV_KEY, $isProd)
-            && ($isProd || self::signsJwt($candidate))
-        ) {
+        $accepted = self::accepts($candidate, AuthConstant::SECRET_ENV_KEY, $isProd);
+        if ($accepted && self::signsJwt($candidate)) {
             return $candidate;
+        }
+
+        // En production, un secret de bonne forme que StaticKeyResolver refuserait arrête
+        // le démarrage ici, sur un message français qui nomme la variable (S-A04-07).
+        if ($accepted && $isProd) {
+            throw UnusableAuthSecretException::forVariable(AuthConstant::SECRET_ENV_KEY, self::AUTH_SECRET_CONFIG_KEY);
         }
 
         if ($isProd) {

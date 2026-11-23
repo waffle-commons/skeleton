@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace AppTests\Factory;
 
+use App\Exception\UnusableAuthSecretException;
 use App\Factory\SecretFactory;
 use AppTests\AbstractTestCase;
 use AppTests\Fixture\RecordingLogger;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use RuntimeException;
+use Waffle\Commons\Auth\Exception\MissingAuthSecretException;
 use Waffle\Commons\Auth\Jwt\Key\StaticKeyResolver;
 use Waffle\Commons\Contracts\Config\ConfigInterface;
 use Waffle\Commons\Contracts\Constant\Constant;
@@ -498,6 +500,54 @@ final class SecretFactoryTest extends AbstractTestCase
             32,
             strlen(SecretFactory::csrf($this->config(['waffle.secret' => $strong]), Constant::ENV_PROD)),
         );
+    }
+
+    /**
+     * S-A04-07 : le cas du sceptique. Une clé base64 de 44 caractères passe la règle de
+     * forme ({@see SecretFactory::isStrong()}), mais ses 32 octets décodés répètent une
+     * séquence de 8 octets, décalée d'un nombre d'octets qui n'est pas un multiple de 3 :
+     * le texte encodé n'en montre rien. StaticKeyResolver (auth) la refuse. En
+     * production, le refus est le nôtre, en français, et nomme la variable sans la valeur.
+     */
+    #[Test]
+    public function production_refuses_in_french_an_auth_secret_the_jwt_resolver_would_refuse(): void
+    {
+        $key = self::keyWithAHiddenRepeat();
+        self::assertSame(44, strlen($key));
+        self::assertTrue(SecretFactory::isStrong($key));
+        $authRefusal = null;
+        try {
+            new StaticKeyResolver(['HS256' => $key]);
+        } catch (MissingAuthSecretException $e) {
+            $authRefusal = $e;
+        }
+
+        self::assertNotNull($authRefusal, 'StaticKeyResolver a accepté la clé : le cas du sceptique ne tient plus.');
+
+        $refusal = null;
+        try {
+            SecretFactory::auth($this->config(['waffle.auth.secret' => $key]), Constant::ENV_PROD);
+        } catch (UnusableAuthSecretException $e) {
+            $refusal = $e;
+        }
+
+        self::assertNotNull($refusal, 'Secret du pont refusé par auth accepté en production.');
+        self::assertInstanceOf(RuntimeException::class, $refusal);
+        self::assertStringContainsString('WAFFLE_AUTH_SECRET', $refusal->getMessage());
+        self::assertStringContainsString('refusé comme clé JWT HS256', $refusal->getMessage());
+        self::assertStringNotContainsString($key, $refusal->getMessage());
+    }
+
+    /**
+     * 32 octets déterministes dont les octets 1 à 8 reviennent aux positions 20 à 27 :
+     * un écart de 19 octets, jamais aligné sur les groupes de 3 octets du base64.
+     */
+    public static function keyWithAHiddenRepeat(): string
+    {
+        $material = hash('sha256', 'le cas du sceptique', binary: true);
+        $material = substr($material, 0, 20) . substr($material, 1, 8) . substr($material, 28);
+
+        return base64_encode($material);
     }
 
     /** Un secret fort et déterministe : 64 caractères hexadécimaux, sans motif. */

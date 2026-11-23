@@ -41,6 +41,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - S-A02-08 (LOW, skeleton), follow-up: outside `dev` and `test`, a missing or false `waffle.security.cookie.secure` refuses the boot (`InsecureSessionCookieException`), as an empty `trusted_hosts` does.
 - S-WA-03 (LOW, skeleton), follow-up: outside `dev` and `test`, `WebAuthnFactory` refuses to boot on a non-Redis cache (`NonAtomicWebAuthnStoreException`), whose compare-and-swap is a read then a write; the docblocks no longer claim the counter never moves back on that store.
 - S-WA-03 (LOW, skeleton), follow-up: `waffle.auth.webauthn.enabled` (true by default) switches passkeys off; when false, no WebAuthn route, store, ceremony or authenticator is wired and the non-atomic store guard does not apply, so a production app without passkeys boots on a `file` or `array` cache.
+- S-A04-07 (LOW, skeleton), follow-up: in production, `SecretFactory::auth()` also probes the auth secret with auth's `StaticKeyResolver`; a value that passes `isStrong()` but that the resolver would refuse stops the boot with a French `UnusableAuthSecretException` naming `WAFFLE_AUTH_SECRET`, never the value, instead of auth's English `MissingAuthSecretException`.
 
 ### Fixed
 - Outside production, `SecretFactory::auth()` treats an auth secret that the JWT key resolver would refuse (the `.env.example` placeholder included) like a missing one: a random per-process secret replaces it, with a warning on the security log, instead of a boot failure.
