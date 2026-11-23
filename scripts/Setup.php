@@ -16,9 +16,13 @@ final class Setup
 {
     /**
      * Secrets remplacés à la création du `.env` : la valeur de `.env.example` est
-     * publique. APP_SECRET et WAFFLE_AUTH_SECRET exigent 32 octets ou plus ; en deçà,
-     * la production refuse de démarrer et le développement tire un secret différent
-     * dans chaque worker, si bien qu'un jeton émis par l'un échoue sur l'autre. La
+     * publique. En production, APP_SECRET et WAFFLE_AUTH_SECRET doivent porter 256
+     * bits aléatoires (App\Factory\SecretFactory::isStrong() : 64 caractères
+     * hexadécimaux ou 43 caractères base64, 10 distincts au moins, sans séquence
+     * répétée ni « ChangeMe »), sinon elle refuse de démarrer ; le secret tiré ici
+     * (32 octets aléatoires, 64 caractères hexadécimaux) y satisfait. En développement,
+     * sous 32 octets, chaque worker tire un secret différent, si bien qu'un jeton émis
+     * par l'un échoue sur l'autre. La
      * clé CSRF dérive d'APP_SECRET : WAFFLE_CSRF_SECRET reste vide. DB_PASSWORD et
      * REDIS_PASSWORD protègent les services de développement de docker-compose.yml :
      * même publiés sur la seule boucle locale, ils n'ont pas de mot de passe connu.
@@ -40,7 +44,7 @@ final class Setup
 
     /**
      * Le marqueur public des secrets de `.env.example`, de 32 octets ou plus
-     * (App\Factory\SecretFactory::PLACEHOLDER, que la production refuse par sa valeur).
+     * (App\Factory\SecretFactory::PLACEHOLDER, que la production refuse : il porte « ChangeMe »).
      */
     private const array SECRET_PLACEHOLDERS = ['ChangeMeInProduction-placeholder-32B'];
 
@@ -122,7 +126,7 @@ final class Setup
 
     /**
      * Remplace chaque secret resté à sa valeur publique par 32 octets aléatoires
-     * (64 caractères hexadécimaux). Seule la ligne entière `CLÉ=<marqueur>`
+     * (64 caractères hexadécimaux, 256 bits : la règle de la production). Seule la ligne entière `CLÉ=<marqueur>`
      * est visée : un secret déjà personnalisé est conservé.
      */
     private static function generateSecrets(string $rootDir): void

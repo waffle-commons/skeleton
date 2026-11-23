@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AppTests\Setup;
 
+use App\Factory\SecretFactory;
 use AppTests\AbstractTestCase;
 use PHPUnit\Framework\Attributes\Test;
 use Scripts\Setup;
@@ -44,6 +45,10 @@ final class SetupTest extends AbstractTestCase
         foreach (['APP_SECRET', 'WAFFLE_AUTH_SECRET', 'DB_PASSWORD', 'REDIS_PASSWORD'] as $key) {
             self::assertMatchesRegularExpression('/^[0-9a-f]{64}$/', $env[$key] ?? '', $key);
         }
+
+        // S-A04-07 : les secrets tirés passent la règle d'entropie de la production.
+        self::assertTrue(SecretFactory::isStrong($env['APP_SECRET'] ?? ''));
+        self::assertTrue(SecretFactory::isStrong($env['WAFFLE_AUTH_SECRET'] ?? ''));
 
         // Le DSN Redis porte le mot de passe tiré pour REDIS_PASSWORD, pas un autre.
         self::assertSame('redis://:' . ($env['REDIS_PASSWORD'] ?? '') . '@waffle-redis:6379', $env['REDIS_DSN'] ?? '');
