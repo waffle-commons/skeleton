@@ -7,6 +7,7 @@ namespace AppTests\Factory;
 use App\Factory\ConnectionPoolFactory;
 use AppTests\AbstractTestCase;
 use PDO;
+use PDOException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use Waffle\Commons\Config\Config;
@@ -241,5 +242,72 @@ final class ConnectionPoolFactoryTest extends AbstractTestCase
         self::assertSame(1, $pool->activeCount());
 
         $pool->reset();
+    }
+
+    /**
+     * S-A10-07 : le DSN PostgreSQL porte les délais réseau de libpq. PDO pgsql passe
+     * le DSN tel quel à libpq (ses `;` deviennent des espaces) : les keepalives TCP
+     * détectent une connexion inactive dont le pair a disparu, `tcp_user_timeout`
+     * borne une requête envoyée qui ne reçoit plus aucun acquittement.
+     */
+    #[Test]
+    public function the_pgsql_dsn_carries_the_libpq_network_timeouts_by_default(): void
+    {
+        self::assertSame(
+            'pgsql:host=127.0.0.1;port=1;dbname=waffle_test;keepalives=1;keepalives_idle=5;'
+            . 'keepalives_interval=2;keepalives_count=3;tcp_user_timeout=5000',
+            ConnectionPoolFactory::dsn(self::configWithEnv([])),
+        );
+    }
+
+    #[Test]
+    public function the_libpq_network_timeouts_follow_the_environment(): void
+    {
+        self::assertStringEndsWith(
+            ';keepalives=1;keepalives_idle=30;keepalives_interval=10;keepalives_count=6;tcp_user_timeout=12000',
+            ConnectionPoolFactory::dsn(self::configWithEnv([
+                'DB_KEEPALIVES_IDLE' => '30',
+                'DB_KEEPALIVES_INTERVAL' => '10',
+                'DB_KEEPALIVES_COUNT' => '6',
+                'DB_TCP_USER_TIMEOUT_MS' => '12000',
+            ])),
+        );
+        // 0 coupe tcp_user_timeout ; une valeur invalide retombe sur le défaut.
+        $dsn = ConnectionPoolFactory::dsn(self::configWithEnv([
+            'DB_TCP_USER_TIMEOUT_MS' => '0',
+            'DB_KEEPALIVES_IDLE' => 'zéro',
+            'DB_KEEPALIVES_COUNT' => '0',
+        ]));
+        self::assertStringEndsWith(';keepalives=1;keepalives_idle=5;keepalives_interval=2;keepalives_count=3', $dsn);
+    }
+
+    /**
+     * libpq reconnaît chacun de ces mots-clés : une option inconnue échouerait sur
+     * « invalid connection option » avant toute tentative réseau. Ici, la tentative a
+     * lieu (le port 1 refuse la connexion), donc le DSN est accepté tel quel.
+     */
+    #[Test]
+    public function libpq_accepts_the_network_timeout_keywords(): void
+    {
+        try {
+            new PDO(ConnectionPoolFactory::dsn(self::configWithEnv([])), 'waffle', '', [PDO::ATTR_TIMEOUT => 1]);
+            self::fail('Le port 1 ne doit rien accepter.');
+        } catch (PDOException $e) {
+            self::assertStringNotContainsString('invalid connection option', $e->getMessage());
+            self::assertStringContainsString('port 1 failed', $e->getMessage());
+        }
+    }
+
+    /** Les autres moteurs ne reçoivent aucun de ces mots-clés propres à libpq. */
+    #[Test]
+    public function only_pgsql_receives_the_libpq_network_timeouts(): void
+    {
+        $dsn = ConnectionPoolFactory::dsn(new Config(
+            configDir: APP_ROOT . '/' . APP_CONFIG,
+            environment: 'webauthn',
+            env: [],
+        ));
+
+        self::assertSame('sqlite::memory:', $dsn);
     }
 }

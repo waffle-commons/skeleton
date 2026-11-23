@@ -48,6 +48,25 @@ final class ConnectionPoolFactory
      */
     private const int DEFAULT_STATEMENT_TIMEOUT_MS = 5000;
 
+    /**
+     * S-A10-07 : keepalives TCP de libpq par défaut (secondes, puis nombre de sondes).
+     * Une connexion inactive dont le pair a disparu est déclarée morte après
+     * 5 + 3 × 2 = 11 s environ, au lieu des deux heures du noyau.
+     */
+    private const int DEFAULT_KEEPALIVES_IDLE = 5;
+
+    private const int DEFAULT_KEEPALIVES_INTERVAL = 2;
+
+    private const int DEFAULT_KEEPALIVES_COUNT = 3;
+
+    /**
+     * S-A10-07 : `tcp_user_timeout` de libpq par défaut, en millisecondes. Une requête
+     * envoyée à une base qui n'acquitte plus rien (réseau coupé, hôte tombé) échoue
+     * dans ce délai au lieu de garder le worker pendant les retransmissions du noyau
+     * (une quinzaine de minutes). 0 la coupe.
+     */
+    private const int DEFAULT_TCP_USER_TIMEOUT_MS = 5000;
+
     /** Les pilotes réseau dont PDO lit le délai de connexion dans PDO::ATTR_TIMEOUT. */
     private const array TIMED_DRIVERS = ['pgsql', 'mysql', 'mariadb'];
 
@@ -62,14 +81,10 @@ final class ConnectionPoolFactory
     public static function create(Config $config, ?ConnectionTrackerInterface $tracker = null): PDOConnectionPool
     {
         $driver = $config->getString('waffle.database.driver') ?? 'pgsql';
-        $host = $config->getString('waffle.database.host') ?? '127.0.0.1';
-        $port = $config->getString('waffle.database.port') ?? '5432';
-        $database = $config->getString('waffle.database.database') ?? '';
         $username = $config->getString('waffle.database.username') ?? 'waffle';
         $password = $config->getString('waffle.database.password') ?? '';
-        $charset = $config->getString('waffle.database.charset') ?? 'utf8';
 
-        $dsn = self::buildDsn($driver, $host, $port, $database, $charset);
+        $dsn = self::dsn($config);
 
         // Oracle exige `FROM DUAL` pour un SELECT sans table : la sonde de vie
         // (« ping-before-dispense ») du pool doit donc être adaptée au moteur.
@@ -105,6 +120,56 @@ final class ConnectionPoolFactory
     }
 
     /**
+     * Le DSN PDO de `waffle.database.*`. Sous PostgreSQL, il porte aussi les délais
+     * réseau de libpq ({@see self::pgsqlNetworkTimeouts()}).
+     */
+    public static function dsn(Config $config): string
+    {
+        $driver = $config->getString('waffle.database.driver') ?? 'pgsql';
+        $dsn = self::buildDsn(
+            $driver,
+            $config->getString('waffle.database.host') ?? '127.0.0.1',
+            $config->getString('waffle.database.port') ?? '5432',
+            $config->getString('waffle.database.database') ?? '',
+            $config->getString('waffle.database.charset') ?? 'utf8',
+        );
+
+        return $driver === 'pgsql' ? $dsn . self::pgsqlNetworkTimeouts($config) : $dsn;
+    }
+
+    /**
+     * S-A10-07 : les délais réseau côté client, que PDO pgsql transmet à libpq avec le
+     * reste du DSN (ses `;` deviennent des espaces). Les keepalives
+     * (`waffle.database.keepalives_idle`, `_interval`, `_count`, en secondes puis en
+     * nombre, interpolés depuis DB_KEEPALIVES_*) détectent une connexion inactive
+     * dont le pair a disparu ; `tcp_user_timeout` (`waffle.database.tcp_user_timeout_ms`,
+     * DB_TCP_USER_TIMEOUT_MS, 0 le coupe) borne une requête envoyée qui n'est plus
+     * acquittée. Une valeur absente ou invalide prend son défaut.
+     *
+     * Limite : une base suspendue (processus figé, `docker pause`) dont le noyau
+     * acquitte encore les paquets n'est arrêtée par aucun des deux ; libpq n'offre
+     * pas de délai de lecture. Le délai de la sonde /readyz la déclare alors en panne,
+     * sans libérer le worker qui attend.
+     */
+    public static function pgsqlNetworkTimeouts(Config $config): string
+    {
+        $parameters = sprintf(
+            ';keepalives=1;keepalives_idle=%d;keepalives_interval=%d;keepalives_count=%d',
+            self::resolveInt($config, 'waffle.database.keepalives_idle', 1, self::DEFAULT_KEEPALIVES_IDLE),
+            self::resolveInt($config, 'waffle.database.keepalives_interval', 1, self::DEFAULT_KEEPALIVES_INTERVAL),
+            self::resolveInt($config, 'waffle.database.keepalives_count', 1, self::DEFAULT_KEEPALIVES_COUNT),
+        );
+        $userTimeout = self::resolveInt(
+            $config,
+            'waffle.database.tcp_user_timeout_ms',
+            0,
+            self::DEFAULT_TCP_USER_TIMEOUT_MS,
+        );
+
+        return $userTimeout > 0 ? sprintf('%s;tcp_user_timeout=%d', $parameters, $userTimeout) : $parameters;
+    }
+
+    /**
      * RFC-023 §3.2 : délai d'ouverture d'une connexion, en secondes
      * (`waffle.database.connect_timeout`, interpolé depuis DB_CONNECT_TIMEOUT),
      * validé en entier >= 1. Absent, vide ou invalide ⇒ défaut 2.
@@ -129,7 +194,10 @@ final class ConnectionPoolFactory
      * moteur : `statement_timeout` (PostgreSQL, ms), `max_execution_time` (MySQL, ms,
      * lectures seules), `max_statement_time` (MariaDB, s). Null pour un autre moteur
      * ou une limite coupée (0). PDO n'offre aucun délai de lecture réseau pour MySQL :
-     * c'est le serveur qui interrompt la requête.
+     * son DSN n'a pas d'équivalent des keepalives ni de `tcp_user_timeout` de libpq, et
+     * le seul délai de lecture de mysqlnd est l'ini `mysqlnd.net_read_timeout`
+     * (php.ini, global au processus), que cette fabrique ne touche pas. C'est donc le
+     * serveur qui interrompt la requête.
      */
     public static function statementTimeoutSql(string $driver, int $timeoutMs): ?string
     {
