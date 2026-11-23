@@ -22,7 +22,9 @@ use Waffle\Commons\Contracts\Security\Csrf\Constant as CsrfConstant;
  * chaque réplique qui reçoit le même APP_SECRET, signe donc avec la même clé. Le
  * secret du pont d'authentification reste explicite : il est partagé avec d'autres
  * services (la passerelle signe, les backends vérifient), il ne peut donc pas
- * dériver d'un secret propre à cette application.
+ * dériver d'un secret propre à cette application. Il est en revanche la racine des
+ * clés du pont, une par usage ({@see self::authKeys()}, S-A04-03) : jamais il ne
+ * signe lui-même une assertion ou un JWT.
  *
  * Chaque valeur vient de sa clé de configuration (interpolée depuis
  * l'environnement) ou, à défaut, de l'environnement du processus ; une valeur vide
@@ -74,6 +76,26 @@ final class SecretFactory
      * lui-même. Changer la version renouvelle la clé et invalide les jetons en cours.
      */
     public const string CSRF_KEY_INFO = 'waffle-commons/csrf/v1';
+
+    /**
+     * S-A04-03 : contextes HKDF des clés du pont, dérivées de WAFFLE_AUTH_SECRET. Un
+     * contexte par usage : changer une version renouvelle la clé de cet usage seul.
+     */
+    public const string AUTH_ASSERTION_KEY_INFO = 'waffle-commons/auth/assertion/v1';
+
+    public const string AUTH_JWT_KEY_INFO = 'waffle-commons/auth/jwt-hs256/v1';
+
+    public const string AUTH_OAUTH_TRANSACTION_KEY_INFO = 'waffle-commons/auth/oauth-transaction/v1';
+
+    /**
+     * S-A04-03 : les secrets explicites propres à un usage, qui l'emportent sur la
+     * dérivation de cet usage seul : clé de configuration => variable d'environnement.
+     */
+    private const array AUTH_PURPOSE_OVERRIDES = [
+        self::AUTH_ASSERTION_KEY_INFO => ['waffle.auth.assertion_secret', 'WAFFLE_AUTH_ASSERTION_SECRET'],
+        self::AUTH_JWT_KEY_INFO => ['waffle.auth.jwt.secret', 'WAFFLE_AUTH_JWT_SECRET'],
+        self::AUTH_OAUTH_TRANSACTION_KEY_INFO => ['waffle.auth.oauth.transaction_secret', 'WAFFLE_AUTH_OAUTH_SECRET'],
+    ];
 
     /**
      * Les seuls environnements de développement : tout autre nom (`prod`, `staging`,
@@ -138,6 +160,8 @@ final class SecretFactory
      * production, une valeur de bonne forme ({@see self::isStrong()}) que ce résolveur
      * refuserait arrête le démarrage, en français et sans la valeur (S-A04-07).
      *
+     * @return non-empty-string
+     *
      * @throws UnusableAuthSecretException En production, un secret que StaticKeyResolver refuserait.
      */
     public static function auth(ConfigInterface $config, string $env, ?LoggerInterface $logger = null): string
@@ -175,6 +199,73 @@ final class SecretFactory
 
         // Hors production : les assertions émises ne sont vérifiables que par ce processus.
         return random_bytes(AuthConstant::MIN_SECRET_BYTES);
+    }
+
+    /**
+     * S-A04-03 : les clés du pont, une par usage. Chacune vaut le secret explicite de son
+     * usage quand il est renseigné et valable, sinon 32 octets de HKDF-SHA256 sur le
+     * secret du pont ({@see self::auth()}, résolu une seule fois) sous le contexte de cet
+     * usage. Chaque service du pont qui reçoit le même WAFFLE_AUTH_SECRET dérive donc les
+     * mêmes clés.
+     *
+     * Un secret explicite suit la règle du secret du pont : en production, faible ou
+     * refusé par StaticKeyResolver, il arrête le démarrage ; hors production, il cède
+     * la place à la dérivation, et `$logger` le signale.
+     *
+     * @throws UnusableAuthSecretException En production, un secret que StaticKeyResolver refuserait.
+     */
+    public static function authKeys(ConfigInterface $config, string $env, ?LoggerInterface $logger = null): AuthKeys
+    {
+        $root = self::auth($config, $env, $logger);
+        $isProd = self::isProduction($env);
+        $key = static fn(string $info): string => (
+            self::purposeSecret($config, $info, $isProd, $logger) ?? hash_hkdf(
+                'sha256',
+                $root,
+                AuthConstant::MIN_SECRET_BYTES,
+                $info,
+            )
+        );
+
+        return new AuthKeys(
+            assertion: $key(self::AUTH_ASSERTION_KEY_INFO),
+            jwt: $key(self::AUTH_JWT_KEY_INFO),
+            oauthTransaction: $key(self::AUTH_OAUTH_TRANSACTION_KEY_INFO),
+        );
+    }
+
+    /**
+     * Le secret explicite de l'usage `$info`, ou null pour dériver.
+     *
+     * @throws UnusableAuthSecretException En production, un secret que StaticKeyResolver refuserait.
+     */
+    private static function purposeSecret(
+        ConfigInterface $config,
+        string $info,
+        bool $isProd,
+        ?LoggerInterface $logger,
+    ): ?string {
+        [$configKey, $envKey] = self::AUTH_PURPOSE_OVERRIDES[$info] ?? ['', ''];
+        $candidate = self::read($config, $configKey, $envKey);
+        $accepted = self::accepts($candidate, $envKey, $isProd);
+        if ($accepted && self::signsJwt($candidate)) {
+            return $candidate;
+        }
+
+        if ($accepted && $isProd) {
+            throw UnusableAuthSecretException::forVariable($envKey, $configKey);
+        }
+
+        if ($candidate !== null) {
+            $logger?->warning(sprintf(
+                '%s est ignoré hors production : trop court, ou refusé comme clé (valeur d\'exemple, '
+                . 'trop peu d\'octets distincts, séquence répétée). La clé de cet usage dérive de %s.',
+                $envKey,
+                AuthConstant::SECRET_ENV_KEY,
+            ));
+        }
+
+        return null;
     }
 
     /**

@@ -92,10 +92,13 @@ final class AuthDemoControllerTest extends AbstractTestCase
     {
         // Clé dérivée plutôt qu'écrite en clair : un littéral de secret est
         // refusé par le linter, y compris dans les tests.
-        $signingKey = str_repeat('k', 32);
+        // S-A04-03 : le jeton est signé avec la clé JWT dérivée du secret du pont, jamais
+        // avec le secret lui-même.
+        $bridgeSecret = bin2hex(random_bytes(32));
+        $signingKey = hash_hkdf('sha256', $bridgeSecret, 32, 'waffle-commons/auth/jwt-hs256/v1');
         $response = $this->controller()->demoToken($this->config([
             'waffle.env' => Constant::ENV_DEV,
-            'waffle.auth.secret' => $signingKey,
+            'waffle.auth.secret' => $bridgeSecret,
             'waffle.auth.jwt.issuer' => 'https://waffle-dev.local',
             'waffle.auth.jwt.audience' => 'waffle-skeleton',
         ]));
@@ -123,6 +126,17 @@ final class AuthDemoControllerTest extends AbstractTestCase
             characters: '=',
         );
         self::assertSame($expected, $signature);
+        self::assertNotSame(
+            rtrim(
+                strtr(
+                    base64_encode(hash_hmac('sha256', $signingInput, $bridgeSecret, binary: true)),
+                    from: '+/',
+                    to: '-_',
+                ),
+                characters: '=',
+            ),
+            $signature,
+        );
 
         /** @var array{sub: string, email: string, roles: list<string>, iss: string, aud: string} $claims */
         $claims = json_decode(

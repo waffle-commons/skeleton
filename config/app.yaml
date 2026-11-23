@@ -128,8 +128,12 @@ waffle:
       redis_dsn: '%env(REDIS_DSN)%'    # redis://[:mot-de-passe@]hôte[:port]
   # Pont d'Authentification Universel (RFC-021, paquet waffle-commons/auth).
   auth:
-    # Secret partagé du pont (HMAC-SHA256) : signe les assertions d'identité
-    # X-Wfl-Assert-User et valide les JWT HS256 de la démo. 32 octets minimum —
+    # Secret partagé du pont : la racine de ses clés, une par usage (S-A04-03,
+    # HKDF-SHA256) — assertions X-Wfl-Assert-User, JWT HS256 de la démo, cookie de
+    # transaction OAuth. Il ne signe rien lui-même ; chaque service du pont qui le
+    # reçoit dérive les mêmes clés. Un secret propre à un usage l'emporte sur sa
+    # dérivation : WAFFLE_AUTH_ASSERTION_SECRET, WAFFLE_AUTH_JWT_SECRET,
+    # WAFFLE_AUTH_OAUTH_SECRET (facultatifs, même règle). 32 octets minimum —
     # absent ou trop court ⇒ avortement du boot en production (principe
     # fail-closed, RFC-021 §4.2). NE COMMITTEZ JAMAIS la valeur : renseignez-la
     # dans votre .env local ou votre manifeste de déploiement.

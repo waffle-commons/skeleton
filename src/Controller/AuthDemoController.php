@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Factory\SecretFactory;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Waffle\Commons\Auth\Codec\Base64Url;
@@ -32,7 +33,7 @@ use Waffle\Exception\RenderingException;
 final class AuthDemoController extends BaseController
 {
     /**
-     * Émet un JWT HS256 de démonstration, signé avec le secret du pont.
+     * Émet un JWT HS256 de démonstration, signé avec la clé JWT dérivée du secret du pont.
      *
      * Usage :
      *   TOKEN=$(curl -sk -X POST https://localhost:8443/auth/demo-token | jq -r .token)
@@ -61,7 +62,9 @@ final class AuthDemoController extends BaseController
             throw new RouteNotFoundException('No route found for "POST /auth/demo-token".');
         }
 
-        $secret = (string) $config->getString('waffle.auth.secret');
+        // S-A04-03 : la clé JWT dérivée du secret du pont, celle que vérifie le kernel ;
+        // jamais le secret lui-même, qui ne signe rien.
+        $secret = SecretFactory::authKeys($config, Constant::ENV_DEV)->jwt;
         $now = time();
 
         $claims = [

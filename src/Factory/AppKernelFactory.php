@@ -139,8 +139,9 @@ final class AppKernelFactory
 
         // 3-bis. Pont d'Authentification Universel (RFC-021, paquet waffle-commons/auth) :
         // schémas entrants, câblés dans une fabrique dédiée. Le secret est résolu ici
-        // une seule fois : il sert aussi à la propagation sortante (étape 4-bis).
-        $authSecret = SecretFactory::auth($config, $env, self::securityLogger());
+        // une seule fois : il sert aussi à la propagation sortante (étape 4-bis). Il ne signe
+        // rien lui-même : chaque usage reçoit sa clé dérivée (S-A04-03, SecretFactory::authKeys()).
+        $authKeys = SecretFactory::authKeys($config, $env, self::securityLogger());
 
         // 3-ter. Cache PSR-16 (RFC-013), pool de connexions + migration runner (RFC-022).
         //     Construits avant le pont : le magasin de défis WebAuthn vit dans le cache
@@ -154,7 +155,7 @@ final class AppKernelFactory
             $connectionTracker,
         );
 
-        $authBridge = self::wireUniversalAuthBridge($container, $config, $authSecret, $rawCache, $env);
+        $authBridge = self::wireUniversalAuthBridge($container, $config, $authKeys, $rawCache, $env);
 
         // 3. Instanciation de Security (paquet waffle-commons/security).
         $security = new Security($config);
@@ -167,7 +168,7 @@ final class AppKernelFactory
         // toute requête vers un hôte de `waffle.auth.assert_hosts` porte l'assertion
         // signée quand une identité est active. La variante « settling » garde un lot
         // concurrent sous les décorateurs de résilience (RFC-024 §3.3).
-        $authenticatedClient = self::buildAuthenticatedClient($config, $securityContext, $authSecret, $httpClient);
+        $authenticatedClient = self::buildAuthenticatedClient($config, $securityContext, $authKeys, $httpClient);
 
         // 5. Instanciation des middlewares du pipeline : gestion d'erreurs d'abord.
         $stack = self::newStack($http, $debug);
@@ -921,8 +922,7 @@ final class AppKernelFactory
     private static function wireUniversalAuthBridge(
         Container $container,
         Config $config,
-        #[\SensitiveParameter]
-        string $authSecret,
+        AuthKeys $authKeys,
         CacheInterface $cache,
         string $env,
     ): AuthenticationBridgeInterface {
@@ -930,7 +930,7 @@ final class AppKernelFactory
         $container->set(SecurityContextInterface::class, $securityContext);
 
         // Vérificateur des assertions entrantes (HMAC-SHA256, X-Wfl-Assert-User).
-        $assertionVerifier = new AuthBridgeVerifier($authSecret);
+        $assertionVerifier = new AuthBridgeVerifier($authKeys->assertion);
 
         $jwtValidator = new JwtValidator(
             config: new JwtConfig(
@@ -938,7 +938,7 @@ final class AppKernelFactory
                 issuer: $config->getString('waffle.auth.jwt.issuer') ?? 'https://waffle-dev.local',
                 audience: $config->getString('waffle.auth.jwt.audience') ?? 'waffle-skeleton',
             ),
-            keys: new StaticKeyResolver(['HS256' => $authSecret]),
+            keys: new StaticKeyResolver(['HS256' => $authKeys->jwt]),
         );
 
         // AXE6 / AUTH-01 : WebAuthn (passkeys), câblé par WebAuthnFactory : vérification
@@ -974,15 +974,14 @@ final class AppKernelFactory
     private static function buildAuthenticatedClient(
         Config $config,
         SecurityContextInterface $securityContext,
-        #[\SensitiveParameter]
-        string $authSecret,
+        AuthKeys $authKeys,
         Client $httpClient,
     ): AuthenticatedSettlingClient {
         $assertHosts = ConfigList::strings($config, 'waffle.auth.assert_hosts');
 
         return new AuthenticatedSettlingClient($httpClient, [
             new AssertionCredentialsProvider(
-                signer: new AuthBridgeSigner($authSecret),
+                signer: new AuthBridgeSigner($authKeys->assertion),
                 context: $securityContext,
                 allowedHosts: $assertHosts,
                 tenant: $config->getString('waffle.auth.tenant'),
