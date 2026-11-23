@@ -140,7 +140,7 @@ final class WebAuthnControllerTest extends AbstractTestCase
         );
         $finish = static fn(): \Psr\Http\Message\ServerRequestInterface => new ServerRequestFactory()
             ->createServerRequest('POST', 'https://localhost/webauthn/register-finish')
-            ->withHeader('X-Wfl-Webauthn-Ceremony', $started['ceremony_id'])
+            ->withHeader(WebAuthnController::REGISTRATION_HEADER, $started['ceremony_id'])
             ->withBody(new StreamFactory()->createStream('{"valide":true}'));
 
         $response = $this->controller()->registerFinish($finish(), $ceremony);

@@ -1,0 +1,11 @@
+# Surcouche de test des routes WebAuthn servies par le kernel complet
+# (tests/src/Http/WebAuthnRoutesTest.php).
+#
+# L'environnement `webauthn` n'est ni `dev` ni `test` : il reçoit les garde-fous de
+# la production. Les routes de cérémonie sont des POST, que le middleware
+# transactionnel enveloppe dans une transaction : une base SQLite en mémoire, propre
+# à chaque connexion, la lui fournit sans toucher à aucune base partagée.
+waffle:
+  database:
+    driver: 'sqlite'
+    database: ':memory:'

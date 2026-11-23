@@ -34,12 +34,20 @@ use function random_bytes;
  *   - `POST /webauthn/assert-start`    : options d'assertion (connexion), vérifiées
  *     ensuite par le {@see WebAuthnAuthenticator} du pont d'authentification.
  *
- * L'identifiant de cérémonie voyage dans l'en-tête `X-Wfl-Webauthn-Ceremony`.
+ * Chaque cérémonie a son propre en-tête : l'enrôlement voyage dans
+ * {@see self::REGISTRATION_HEADER}, la connexion dans
+ * {@see WebAuthnAuthenticator::CEREMONY_HEADER}. Le pont d'authentification passe
+ * avant le routage et prend toute requête qui porte l'en-tête de connexion : la fin
+ * d'enrôlement ne doit donc jamais le porter, sans quoi elle n'atteindrait pas ce
+ * contrôleur.
  * `#[PublicAccess]` : ces cérémonies précèdent toute identité (opt-out ABAC).
  */
 #[Route(path: '/', name: 'webauthn_')]
 final class WebAuthnController extends BaseController
 {
+    /** En-tête qui nomme la cérémonie d'enrôlement en cours (`ceremony_id` de register-start). */
+    public const string REGISTRATION_HEADER = 'X-Wfl-Webauthn-Registration';
+
     /**
      * Options d'enrôlement d'une nouvelle passkey, gardées côté serveur.
      *
@@ -64,7 +72,9 @@ final class WebAuthnController extends BaseController
             'publicKey' => $options->toArray(),
             'note' =>
                 'À passer à navigator.credentials.create() ; renvoyez la réponse à /webauthn/register-finish '
-                    . 'avec l\'en-tête X-Wfl-Webauthn-Ceremony.',
+                    . 'avec l\'en-tête '
+                    . self::REGISTRATION_HEADER
+                    . '.',
         ]);
     }
 
@@ -81,7 +91,7 @@ final class WebAuthnController extends BaseController
     public function registerFinish(ServerRequestInterface $request, WebAuthnCeremony $ceremony): ResponseInterface
     {
         $credential = $ceremony->completeRegistration(
-            $request->getHeaderLine(WebAuthnAuthenticator::CEREMONY_HEADER),
+            $request->getHeaderLine(self::REGISTRATION_HEADER),
             (string) $request->getBody(),
         );
 
@@ -105,7 +115,7 @@ final class WebAuthnController extends BaseController
         $options = $ceremony->startAuthentication(userHandle: '');
 
         $ceremonyId = bin2hex(random_bytes(16));
-        // Le navigateur renverra l'identifiant dans l'en-tête X-Wfl-Webauthn-Ceremony,
+        // Le navigateur renverra l'identifiant dans l'en-tête de connexion,
         // que le WebAuthnAuthenticator consommera (usage unique).
         $challenges->remember($ceremonyId, $options);
 
@@ -113,7 +123,10 @@ final class WebAuthnController extends BaseController
             'ceremony_id' => $ceremonyId,
             'challenge' => $options->challenge(),
             'publicKey' => $options->toArray(),
-            'note' => 'À passer à navigator.credentials.get() ; renvoyez l\'assertion avec l\'en-tête X-Wfl-Webauthn-Ceremony.',
+            'note' =>
+                'À passer à navigator.credentials.get() ; renvoyez l\'assertion avec l\'en-tête '
+                    . WebAuthnAuthenticator::CEREMONY_HEADER
+                    . '.',
         ]);
     }
 }
