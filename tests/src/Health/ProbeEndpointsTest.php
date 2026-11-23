@@ -76,5 +76,7 @@ final class ProbeEndpointsTest extends AbstractTestCase
         $response = $this->handle('http://10.1.2.3/reactive/status', '10.1.2.3');
 
         self::assertSame(400, $response->getStatusCode());
+        // La réponse d'erreur porte les en-têtes de sécurité : SecureHeaders est le plus extérieur.
+        self::assertSame('nosniff', $response->getHeaderLine('X-Content-Type-Options'));
     }
 }

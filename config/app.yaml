@@ -8,8 +8,8 @@ waffle:
   # (auth.secret), partagé avec d'autres services, n'en dérive jamais.
   secret: '%env(APP_SECRET)%'
   # Durcissement sécurité : hôtes de confiance.
-  # Liste des domaines autorisés. Si vide, tous les hôtes sont acceptés (DEV uniquement).
-  # En PROD, ce paramètre DOIT être renseigné pour prévenir l'injection d'en-tête Host.
+  # Liste des domaines autorisés. Vide, tous les hôtes sont acceptés en dev et test
+  # seulement : ailleurs, une liste vide refuse le démarrage (injection d'en-tête Host).
   trusted_hosts:
     - localhost
   # Sondes d'orchestrateur (OPS-01, RFC-023) : /healthz (vivacité) et /readyz
@@ -48,6 +48,11 @@ waffle:
       # dérive de waffle.secret (APP_SECRET), la même dans chaque worker. En prod, une
       # valeur trop courte, ou ni l'une ni l'autre, avorte le boot.
       secret: '%env(WAFFLE_CSRF_SECRET)%'
+    # Cookie du SID anonyme (SEC-01) : `secure: true` lui pose toujours l'attribut
+    # Secure, même quand la requête arrive en http derrière un proxy qui termine TLS
+    # (S-A02-08). Ne le passez à false que pour un développement en http pur.
+    cookie:
+      secure: true
     # CORS fail-closed (SEC-04) : liste blanche d'origines exactes
     # (scheme://host[:port]). Vide par défaut ⇒ toute requête cross-origin est
     # refusée. Ajoutez vos origines front-end pour l'ouvrir ; jamais « * » avec

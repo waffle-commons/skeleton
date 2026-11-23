@@ -315,6 +315,9 @@ final class AppKernelFactory
         $stack->prepend(middleware: $errorHandler);
         // [DXP-01] En-têtes du profileur, en debug seulement, devant le gestionnaire d'erreurs.
         ProfilerFactory::register($stack, $tracer, $debug);
+        // En-têtes sécurisés, le plus à l'extérieur : les réponses que bâtit le
+        // gestionnaire d'erreurs (400 d'hôte, 401, 404, 429, 500…) les portent aussi.
+        $stack->prepend(middleware: new SecureHeadersMiddleware());
 
         // 5t. Télémétrie (AXE 5 / OBS-02) — endpoint /waffle-metrics + métriques de
         //     requête. Compteurs en mémoire partagée APCu (jamais sur le tas worker) ;
@@ -385,10 +388,12 @@ final class AppKernelFactory
         // alimentée par `waffle.trusted_hosts` (app.yaml). L'ErrorHandler reste
         // « prepend »-é au-dessus, à dessein : il transforme un rejet d'hôte
         // malformé en réponse JSON 400 propre plutôt qu'en erreur fatale.
-        // Ordre canonique : ErrorHandler → TrustedHost → Cors → AnonymousSession →
-        // RateLimit (pré-auth) → Authentication → RateLimit → Routing → Csrf →
-        // Security → SecureHeaders → Dispatcher.
-        $stack->add(middleware: new TrustedHostMiddleware($trustedHosts));
+        // Ordre canonique : SecureHeaders → ErrorHandler → Metrics → RateLimit (sonde)
+        // → Probe → Tracing → TrustedHost → Cors → AnonymousSession → RateLimit
+        // (pré-auth) → Authentication → RateLimit → Routing → Csrf → Security →
+        // Transaction → Dispatcher. Hors développement, une liste vide refuse le
+        // démarrage (S-A02-03).
+        $stack->add(middleware: self::trustedHostMiddleware($trustedHosts, $env));
 
         // 5a-cors. CORS fail-closed (SEC-04) — doit précéder le routage pour
         // répondre au pré-vol OPTIONS avant le court-circuit OPTIONS du routeur.
@@ -402,7 +407,14 @@ final class AppKernelFactory
         // SecurityContext est injecté pour la ROTATION du SID à l'authentification
         // (SEC-01 fixation de session) : un SID présenté avant login est régénéré.
         // ($securityContext est déjà résolu plus haut pour le SecureContainer.)
-        $stack->add(middleware: new AnonymousSessionMiddleware($securityContext));
+        // S-A02-08 : `waffle.security.cookie.secure` force l'attribut Secure du cookie,
+        // même derrière un proxy qui termine TLS (la requête y arrive en http).
+        $stack->add(
+            middleware: new AnonymousSessionMiddleware(
+                $securityContext,
+                $config->getBool('waffle.security.cookie.secure') ?? false,
+            ),
+        );
 
         // 5a-preauth. Limitation de débit pré-authentification : un identifiant refusé
         // lève avant le limiteur post-authentification (5a-ratelimit), ce seau-ci
@@ -530,9 +542,6 @@ final class AppKernelFactory
             // exception non rattrapée — aucune écriture demi-appliquée ni verrou
             // fuité d'une itération worker à la suivante.
             $stack->add(middleware: new TransactionIsolationMiddleware($connectionPool));
-
-            // Middleware d'en-têtes sécurisés.
-            $stack->add(middleware: new SecureHeadersMiddleware());
         }
 
         // 9. Construction du Kernel par injection de constructeur (ARCH-03) : tous les
@@ -607,7 +616,7 @@ final class AppKernelFactory
         $transport = new SseBroadcastTransport(static function (string $frame): void {
             fwrite(STDOUT, $frame);
         });
-        $listenerProvider->addListener(TerminateEvent::class, new BroadcastFlushListener($buffer, $transport));
+        $listenerProvider->addListener(TerminateEvent::class, new BroadcastFlushListener($buffer, $transport, $logger));
 
         // ASYNC-01 : runner de tâches différées + drain finish-request (APRÈS la
         // diffusion). Budget par défaut (64) ; logger pour l'isolation par tâche.
@@ -640,6 +649,19 @@ final class AppKernelFactory
         $container->set(MigrationRunner::class, $migrationRunner);
 
         return $cache;
+    }
+
+    /**
+     * Le contrôle d'hôte (RFC-003 §3.2) : hors développement (`dev`, `test`), une liste
+     * vide refuse le démarrage au lieu d'accepter tous les hôtes (S-A02-03).
+     *
+     * @param list<string> $trustedHosts
+     *
+     * @throws \Waffle\Commons\Pipeline\Exception\InvalidTrustedHostsException Une liste vide hors développement.
+     */
+    public static function trustedHostMiddleware(array $trustedHosts, string $env): TrustedHostMiddleware
+    {
+        return new TrustedHostMiddleware($trustedHosts, allowEmpty: !SecretFactory::isProduction($env));
     }
 
     /**
