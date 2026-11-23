@@ -130,8 +130,12 @@ waffle:
   auth:
     # Secret partagé du pont : la racine de ses clés, une par usage (S-A04-03,
     # HKDF-SHA256) — assertions X-Wfl-Assert-User, JWT HS256 de la démo, cookie de
-    # transaction OAuth. Il ne signe rien lui-même ; chaque service du pont qui le
-    # reçoit dérive les mêmes clés. Un secret propre à un usage l'emporte sur sa
+    # transaction OAuth. Il ne signe rien lui-même. Un pair du pont ne s'entend avec
+    # cette application que s'il dérive les mêmes clés : hash_hkdf('sha256', secret,
+    # 32, contexte), contextes `waffle-commons/auth/assertion/v1`,
+    # `waffle-commons/auth/jwt-hs256/v1`, `waffle-commons/auth/oauth-transaction/v1`.
+    # Un pair qui signe avec le secret brut ne s'entend pas avec elle : voyez
+    # `legacy_raw_assertion_key` ci-dessous. Un secret propre à un usage l'emporte sur sa
     # dérivation : WAFFLE_AUTH_ASSERTION_SECRET, WAFFLE_AUTH_JWT_SECRET,
     # WAFFLE_AUTH_OAUTH_SECRET (facultatifs, même règle). 32 octets minimum —
     # absent ou trop court ⇒ avortement du boot en production (principe

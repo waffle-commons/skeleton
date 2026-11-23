@@ -196,8 +196,9 @@ final class SecretFactory
      * S-A04-03 : les clés du pont, une par usage. Chacune vaut le secret explicite de son
      * usage quand il est renseigné et valable, sinon 32 octets de HKDF-SHA256 sur le
      * secret du pont ({@see self::auth()}, résolu une seule fois) sous le contexte de cet
-     * usage. Chaque service du pont qui reçoit le même WAFFLE_AUTH_SECRET dérive donc les
-     * mêmes clés.
+     * usage. Un pair du pont ne vérifie ces clés que s'il les dérive de la même façon
+     * (mêmes contextes, HKDF-SHA256, 32 octets) : un pair qui signe avec le secret brut
+     * n'est pas compatible, sauf par le repli de {@see AuthKeySeparation}.
      *
      * Un secret explicite suit la règle du secret du pont : en production, refusé, il
      * arrête le démarrage ; hors production, il cède la place à la dérivation, et
