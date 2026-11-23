@@ -151,6 +151,10 @@ waffle:
       # Vérification de l'utilisateur (code PIN, biométrie) : `required` refuse une
       # assertion sans le drapeau UV, `preferred` l'accepte. Défaut : required.
       user_verification: 'required'
+      # Les défis (usage unique) et les passkeys de démonstration vivent dans un stockage
+      # partagé par tous les workers : Redis quand `cache.adapter` vaut redis (commandes
+      # atomiques, sous ce préfixe), le cache PSR-16 sinon.
+      redis_prefix: 'waffle:webauthn:'
     # Hôtes autorisés à recevoir l'assertion sortante X-Wfl-Assert-User via le
     # client HTTP décoré (RFC-021 §4.7). Vide ⇒ aucune propagation sortante.
     assert_hosts: []

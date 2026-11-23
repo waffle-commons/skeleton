@@ -724,8 +724,14 @@ final class AppKernelFactory
         );
 
         // AXE6 / AUTH-01 : WebAuthn (passkeys), câblé par WebAuthnFactory : vérification
-        // de l'utilisateur `required` par défaut, magasin de défis dans le cache partagé.
-        $webAuthn = WebAuthnFactory::register($container, WebAuthnFactory::verifier($config), $cache);
+        // de l'utilisateur `required` par défaut, défis à usage unique et passkeys dans
+        // le stockage partagé (Redis avec le cache Redis).
+        $webAuthn = WebAuthnFactory::register(
+            $container,
+            $config,
+            $cache,
+            new StreamLogger(channel: LogChannel::SECURITY),
+        );
 
         $authBridge = new AuthenticationBridge($securityContext, [
             new AssertionAuthenticator($assertionVerifier),

@@ -4,13 +4,19 @@ declare(strict_types=1);
 
 namespace App\Factory;
 
-use App\Security\WebAuthn\CacheChallengeStore;
-use App\Security\WebAuthn\InMemoryCredentialRepository;
+use App\Security\WebAuthn\CacheSharedStore;
+use App\Security\WebAuthn\RedisSharedStore;
+use App\Security\WebAuthn\SharedChallengeStore;
+use App\Security\WebAuthn\SharedCredentialRepository;
+use App\Security\WebAuthn\SharedRegistrationStore;
+use App\Security\WebAuthn\SharedStoreInterface;
+use Psr\Log\LoggerInterface;
 use Waffle\Commons\Auth\WebAuthn\WebAuthnAuthenticator;
 use Waffle\Commons\Auth\WebAuthn\WebAuthnCeremony;
 use Waffle\Commons\Auth\WebAuthn\WebAuthnLibAdapter;
 use Waffle\Commons\Contracts\Auth\WebAuthn\CredentialRepositoryInterface;
 use Waffle\Commons\Contracts\Cache\CacheInterface;
+use Waffle\Commons\Contracts\Cache\Constant as CacheConstant;
 use Waffle\Commons\Contracts\Config\ConfigInterface;
 use Waffle\Commons\Contracts\Container\ContainerInterface;
 
@@ -18,10 +24,11 @@ use Waffle\Commons\Contracts\Container\ContainerInterface;
  * WebAuthn / passkeys du squelette (AXE6 / AUTH-01), hors de l'AppKernelFactory.
  *
  * Le cœur cryptographique (WebAuthnLibAdapter, sans état) enveloppe
- * `web-auth/webauthn-lib`. Les parties avec état sont fournies par l'application :
- * le magasin de défis vit dans le cache partagé (il doit survivre jusqu'à la
- * requête qui porte l'assertion), le dépôt d'identifiants de démonstration en
- * mémoire (une vraie application le branche sur sa base).
+ * `web-auth/webauthn-lib`. Les parties avec état sont fournies par l'application et
+ * vivent dans un stockage partagé par tous les workers, jamais en mémoire : les
+ * défis d'enrôlement et de connexion (usage unique) et le dépôt de passkeys de
+ * référence. Avec `waffle.cache.adapter: redis`, ce stockage est Redis (commandes
+ * atomiques, sous `waffle.auth.webauthn.redis_prefix`) ; sinon le cache PSR-16.
  */
 final class WebAuthnFactory
 {
@@ -50,22 +57,44 @@ final class WebAuthnFactory
         );
     }
 
+    /** Le stockage partagé : Redis quand le cache l'est, le cache PSR-16 sinon. */
+    public static function store(ConfigInterface $config, CacheInterface $cache): SharedStoreInterface
+    {
+        if ($config->getString('waffle.cache.adapter') !== CacheConstant::BACKEND_REDIS) {
+            return new CacheSharedStore($cache);
+        }
+
+        $prefix = $config->getString(self::KEY . 'redis_prefix') ?? '';
+
+        return new RedisSharedStore(
+            RedisPoolFactory::create($config->getString('waffle.cache.redis_dsn') ?? 'redis://127.0.0.1:6379'),
+            $prefix !== '' ? $prefix : RedisSharedStore::DEFAULT_PREFIX,
+        );
+    }
+
     /**
-     * Enregistre le dépôt d'identifiants, le magasin de défis et la cérémonie, puis
-     * rend l'authenticator qui vérifie l'assertion entrante.
+     * Enregistre le dépôt de passkeys, les deux magasins de cérémonie et la cérémonie
+     * (qui rejoue les options d'enrôlement côté serveur), puis rend l'authenticator
+     * qui vérifie l'assertion entrante. `$logger` reçoit l'avertissement de
+     * l'authenticator quand un dépôt n'offre pas la comparaison atomique du compteur.
      */
     public static function register(
         ContainerInterface $container,
-        WebAuthnLibAdapter $verifier,
+        ConfigInterface $config,
         CacheInterface $cache,
+        LoggerInterface $logger,
     ): WebAuthnAuthenticator {
-        $credentials = new InMemoryCredentialRepository();
-        $challenges = new CacheChallengeStore($cache);
+        $verifier = self::verifier($config);
+        $store = self::store($config, $cache);
+        $credentials = new SharedCredentialRepository($store);
+        $challenges = new SharedChallengeStore($store);
+        $registrations = new SharedRegistrationStore($store);
         $container->set(CredentialRepositoryInterface::class, $credentials);
-        $container->set(InMemoryCredentialRepository::class, $credentials);
-        $container->set(CacheChallengeStore::class, $challenges);
-        $container->set(WebAuthnCeremony::class, new WebAuthnCeremony($verifier, $credentials));
+        $container->set(SharedCredentialRepository::class, $credentials);
+        $container->set(SharedChallengeStore::class, $challenges);
+        $container->set(SharedRegistrationStore::class, $registrations);
+        $container->set(WebAuthnCeremony::class, new WebAuthnCeremony($verifier, $credentials, $registrations));
 
-        return new WebAuthnAuthenticator($verifier, $challenges, $credentials);
+        return new WebAuthnAuthenticator($verifier, $challenges, $credentials, $logger);
     }
 }
