@@ -4,14 +4,18 @@ declare(strict_types=1);
 
 namespace AppTests\Factory;
 
+use App\Exception\InsecureSessionCookieException;
 use App\Factory\AppKernelFactory;
 use App\Kernel;
 use App\Middleware\OnlyOnPathsMiddleware;
 use AppTests\AbstractTestCase;
+use AppTests\Fixture\ArrayConfig;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use Psr\Http\Server\MiddlewareInterface;
 use RuntimeException;
 use Waffle\Commons\Auth\Middleware\AuthenticationMiddleware;
+use Waffle\Commons\Auth\SecurityContext;
 use Waffle\Commons\Contracts\Constant\Constant;
 use Waffle\Commons\ErrorHandler\Middleware\ErrorHandlerMiddleware;
 use Waffle\Commons\Pipeline\Exception\InvalidTrustedHostsException;
@@ -29,6 +33,8 @@ use Waffle\Commons\Security\Middleware\RateLimitMiddleware;
 final class KernelWiringTest extends AbstractTestCase
 {
     private const string ENV = 'wiring';
+
+    private const string COOKIE_KEY = 'waffle.security.cookie.secure';
 
     #[\Override]
     protected function setUp(): void
@@ -86,10 +92,63 @@ final class KernelWiringTest extends AbstractTestCase
     public function the_session_cookie_is_forced_secure_by_the_configuration(): void
     {
         $session = self::stack()[self::indexOf(self::stack(), AnonymousSessionMiddleware::class)];
+        self::assertInstanceOf(AnonymousSessionMiddleware::class, $session);
 
-        self::assertTrue(new \ReflectionProperty(AnonymousSessionMiddleware::class, 'forceSecureCookie')->getValue(
-            $session,
-        ));
+        self::assertTrue(self::forcesSecure($session));
+    }
+
+    /**
+     * S-A02-08 : en production, le kernel ne démarre pas sans `waffle.security.cookie.secure`
+     * (tests/config/app_insecure.yaml ne le pose pas) : derrière un proxy qui termine TLS,
+     * la requête arrive en http et le SID partirait sans l'attribut Secure.
+     */
+    #[Test]
+    public function outside_development_the_kernel_refuses_to_boot_without_a_secure_session_cookie(): void
+    {
+        $this->expectException(InsecureSessionCookieException::class);
+        $this->expectExceptionMessageMatches('/waffle\.security\.cookie\.secure/');
+
+        AppKernelFactory::create(env: 'insecure', debug: false);
+    }
+
+    /**
+     * @param array<string, bool> $values
+     */
+    #[Test]
+    #[DataProvider('insecureCookieConfigurations')]
+    public function outside_development_an_insecure_session_cookie_refuses_the_boot(array $values): void
+    {
+        $this->expectException(InsecureSessionCookieException::class);
+        $this->expectExceptionMessageMatches('/waffle\.security\.cookie\.secure/');
+
+        AppKernelFactory::anonymousSessionMiddleware(new SecurityContext(), new ArrayConfig($values), self::ENV);
+    }
+
+    /** @return iterable<string, array{array<string, bool>}> */
+    public static function insecureCookieConfigurations(): iterable
+    {
+        yield 'clé absente' => [[]];
+        yield 'clé à false' => [[self::COOKIE_KEY => false]];
+    }
+
+    #[Test]
+    public function in_development_the_session_cookie_keeps_its_configured_value(): void
+    {
+        self::assertFalse(self::forcesSecure(AppKernelFactory::anonymousSessionMiddleware(
+            new SecurityContext(),
+            new ArrayConfig([]),
+            Constant::ENV_DEV,
+        )));
+        self::assertFalse(self::forcesSecure(AppKernelFactory::anonymousSessionMiddleware(
+            new SecurityContext(),
+            new ArrayConfig([self::COOKIE_KEY => false]),
+            Constant::ENV_TEST,
+        )));
+        self::assertTrue(self::forcesSecure(AppKernelFactory::anonymousSessionMiddleware(
+            new SecurityContext(),
+            new ArrayConfig([self::COOKIE_KEY => true]),
+            self::ENV,
+        )));
     }
 
     /** S-A02-03 : hors développement, une liste d'hôtes de confiance vide refuse le démarrage. */
@@ -112,6 +171,13 @@ final class KernelWiringTest extends AbstractTestCase
             ['localhost'],
             self::ENV,
         ));
+    }
+
+    private static function forcesSecure(AnonymousSessionMiddleware $session): bool
+    {
+        return (
+            new \ReflectionProperty(AnonymousSessionMiddleware::class, 'forceSecureCookie')->getValue($session) === true
+        );
     }
 
     /** @return list<MiddlewareInterface> */

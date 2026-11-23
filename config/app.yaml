@@ -50,7 +50,8 @@ waffle:
       secret: '%env(WAFFLE_CSRF_SECRET)%'
     # Cookie du SID anonyme (SEC-01) : `secure: true` lui pose toujours l'attribut
     # Secure, même quand la requête arrive en http derrière un proxy qui termine TLS
-    # (S-A02-08). Ne le passez à false que pour un développement en http pur.
+    # (S-A02-08). Ne le passez à false que pour un développement en http pur : hors
+    # dev et test, une valeur absente ou false refuse le démarrage.
     cookie:
       secure: true
     # CORS fail-closed (SEC-04) : liste blanche d'origines exactes

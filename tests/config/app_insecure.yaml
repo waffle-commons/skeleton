@@ -1,0 +1,8 @@
+# Surcouche de test du refus de démarrage (tests/src/Factory/KernelWiringTest.php).
+#
+# L'environnement `insecure` n'est ni `dev` ni `test` : il reçoit les garde-fous de
+# la production. Il ne pose pas `waffle.security.cookie.secure` : le démarrage doit
+# donc être refusé (S-A02-08).
+waffle:
+  trusted_hosts:
+    - localhost

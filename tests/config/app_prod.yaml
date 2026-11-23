@@ -1,0 +1,8 @@
+# Surcouche de test de l'environnement `prod` (tests/src/Factory/AppKernelFactoryTest.php).
+#
+# Les garde-fous de la production y sont satisfaits sans réseau : cookie de session
+# sécurisé (S-A02-08).
+waffle:
+  security:
+    cookie:
+      secure: true

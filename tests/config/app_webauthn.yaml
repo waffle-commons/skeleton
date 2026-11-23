@@ -4,8 +4,12 @@
 # L'environnement `webauthn` n'est ni `dev` ni `test` : il reçoit les garde-fous de
 # la production. Les routes de cérémonie sont des POST, que le middleware
 # transactionnel enveloppe dans une transaction : une base SQLite en mémoire, propre
-# à chaque connexion, la lui fournit sans toucher à aucune base partagée.
+# à chaque connexion, la lui fournit sans toucher à aucune base partagée. Le cookie
+# de session y est sécurisé, comme la production l'exige (S-A02-08).
 waffle:
+  security:
+    cookie:
+      secure: true
   database:
     driver: 'sqlite'
     database: ':memory:'

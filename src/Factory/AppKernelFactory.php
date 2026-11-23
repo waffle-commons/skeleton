@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Factory;
 
 use App\Discovery\EventListenerDiscovery;
+use App\Exception\InsecureSessionCookieException;
 use App\Kernel;
 use PDO;
 use Psr\Http\Message\RequestFactoryInterface;
@@ -104,6 +105,9 @@ use Waffle\Service\ReflectionService;
  */
 final class AppKernelFactory
 {
+    /** S-A02-08 : la clé qui force l'attribut Secure du cookie de session. */
+    public const string SECURE_COOKIE_KEY = 'waffle.security.cookie.secure';
+
     /**
      * Construit le Kernel entièrement assemblé.
      */
@@ -634,13 +638,13 @@ final class AppKernelFactory
         // (SEC-01 fixation de session) : un SID présenté avant login est régénéré.
         // ($a->securityContext est déjà résolu plus haut pour le SecureContainer.)
         // S-A02-08 : `waffle.security.cookie.secure` force l'attribut Secure du cookie,
-        // même derrière un proxy qui termine TLS (la requête y arrive en http).
-        $stack->add(
-            middleware: new AnonymousSessionMiddleware(
-                $a->securityContext,
-                $a->settings->config->getBool('waffle.security.cookie.secure') ?? false,
-            ),
-        );
+        // même derrière un proxy qui termine TLS (la requête y arrive en http). Hors
+        // développement, une valeur absente ou false refuse le démarrage.
+        $stack->add(middleware: self::anonymousSessionMiddleware(
+            $a->securityContext,
+            $a->settings->config,
+            $a->settings->env,
+        ));
 
         // 5a-preauth. Limitation de débit pré-authentification : un identifiant refusé
         // lève avant le limiteur post-authentification (5a-ratelimit), ce seau-ci
@@ -849,6 +853,27 @@ final class AppKernelFactory
     public static function trustedHostMiddleware(array $trustedHosts, string $env): TrustedHostMiddleware
     {
         return new TrustedHostMiddleware($trustedHosts, allowEmpty: !SecretFactory::isProduction($env));
+    }
+
+    /**
+     * Le SID anonyme (SEC-01) et son cookie : `waffle.security.cookie.secure` lui pose
+     * toujours l'attribut Secure. Hors développement (`dev`, `test`), une valeur absente
+     * ou false refuse le démarrage (S-A02-08) : derrière un proxy qui termine TLS, la
+     * requête arrive en http et le cookie partirait sans Secure.
+     *
+     * @throws InsecureSessionCookieException Une valeur absente ou false hors développement.
+     */
+    public static function anonymousSessionMiddleware(
+        SecurityContextInterface $securityContext,
+        ConfigInterface $config,
+        string $env,
+    ): AnonymousSessionMiddleware {
+        $secure = $config->getBool(self::SECURE_COOKIE_KEY) ?? false;
+        if (!$secure && SecretFactory::isProduction($env)) {
+            throw InsecureSessionCookieException::forKey(self::SECURE_COOKIE_KEY);
+        }
+
+        return new AnonymousSessionMiddleware($securityContext, $secure);
     }
 
     /**
