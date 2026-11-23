@@ -17,9 +17,10 @@ final class Setup
     /**
      * Secrets remplacés à la création du `.env` : la valeur de `.env.example` est
      * publique. En production, APP_SECRET et WAFFLE_AUTH_SECRET doivent passer
-     * App\Factory\SecretFactory::isStrong() : au moins 64 caractères hexadécimaux ou
-     * 43 caractères base64, 10 distincts au moins, sans séquence répétée ni
-     * « ChangeMe », sinon elle refuse de démarrer. Cette règle juge la forme, pas le
+     * App\Factory\SecretFactory::isStrong(), la règle unique de KeyMaterial (utils) : au
+     * moins 32 octets de matière de clé (l'hexadécimal et le base64 sont décodés
+     * d'abord), dont 10 octets distincts, sans séquence de 8 octets répétée ni
+     * « changeme », sinon elle refuse de démarrer. Cette règle juge la forme, pas le
      * hasard : une phrase de passe choisie peut la passer. Le secret tiré ici
      * (32 octets aléatoires, 64 caractères hexadécimaux) y satisfait et porte, lui,
      * 256 bits aléatoires. En développement,
@@ -128,7 +129,7 @@ final class Setup
 
     /**
      * Remplace chaque secret resté à sa valeur publique par 32 octets aléatoires
-     * (64 caractères hexadécimaux, au-dessus de la règle de la production). Seule la
+     * (64 caractères hexadécimaux, qui passent la règle unique des secrets). Seule la
      * ligne entière `CLÉ=<marqueur>` est visée : un secret déjà personnalisé est conservé.
      */
     private static function generateSecrets(string $rootDir): void

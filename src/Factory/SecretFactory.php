@@ -4,15 +4,14 @@ declare(strict_types=1);
 
 namespace App\Factory;
 
-use App\Exception\UnusableAuthSecretException;
+use App\Exception\WeakSecretException;
 use Psr\Log\LoggerInterface;
 use RuntimeException;
-use Waffle\Commons\Auth\Exception\MissingAuthSecretException;
-use Waffle\Commons\Auth\Jwt\Key\StaticKeyResolver;
 use Waffle\Commons\Contracts\Auth\Constant as AuthConstant;
 use Waffle\Commons\Contracts\Config\ConfigInterface;
 use Waffle\Commons\Contracts\Constant\Constant;
 use Waffle\Commons\Contracts\Security\Csrf\Constant as CsrfConstant;
+use Waffle\Commons\Utils\Security\KeyMaterial;
 
 /**
  * Secrets de l'application, résolus une fois au démarrage du worker.
@@ -28,11 +27,15 @@ use Waffle\Commons\Contracts\Security\Csrf\Constant as CsrfConstant;
  *
  * Chaque valeur vient de sa clé de configuration (interpolée depuis
  * l'environnement) ou, à défaut, de l'environnement du processus ; une valeur vide
- * vaut absente. En production, un secret manquant ou faible refuse le démarrage
- * (fail-closed) : la règle est celle de {@see self::isStrong()}. Hors production,
- * un secret de 32 octets ou plus est accepté tel quel, et à défaut un secret
- * aléatoire propre au processus permet de démarrer. Est « production » tout
- * environnement autre que `dev` et `test` ({@see self::isProduction()}).
+ * vaut absente. Une seule règle juge un secret, celle de la bibliothèque
+ * ({@see self::isStrong()}, KeyMaterial d'utils, qu'auth et security appliquent
+ * aussi). En production, un secret manquant ou qu'elle refuse arrête le démarrage
+ * (fail-closed), en français, sans la valeur. Hors production, un secret qu'elle
+ * refuse vaut absent : la dérivation, ou à défaut un secret aléatoire propre au
+ * processus, le remplace, et le journal le signale. Seul APP_SECRET y garde une
+ * règle plus souple (32 octets), car il n'est jamais une clé : la clé CSRF qui en
+ * dérive passe toujours la règle. Est « production » tout environnement autre que
+ * `dev` et `test` ({@see self::isProduction()}).
  *
  * Extraite d'AppKernelFactory, dont la complexité est au plafond CPLX-04.
  */
@@ -41,32 +44,11 @@ final class SecretFactory
     /**
      * Le marqueur public des secrets de `.env.example` (S-A04-07). Il atteint les 32
      * octets : un projet qui le garde démarre en développement avec une seule clé CSRF
-     * pour tous ses workers. Le secret du pont, lui, le voit remplacé par un secret
-     * aléatoire ({@see self::auth()}). La production le refuse par sa valeur, quelle
-     * que soit sa clé.
+     * pour tous ses workers, dérivée d'APP_SECRET. Comme secret explicite (CSRF, pont),
+     * la règle le refuse : un secret aléatoire le remplace hors production, et la
+     * production le refuse quelle que soit sa clé.
      */
     public const string PLACEHOLDER = 'ChangeMeInProduction-placeholder-32B';
-
-    /**
-     * S-A04-07 : le seuil de longueur d'un secret de production, exprimé en bits
-     * nominaux (HS256 et HMAC-SHA256 attendent une clé de 256 bits) : un caractère
-     * hexadécimal compte pour 4, tout autre caractère (base64, base64url) pour 6, soit
-     * au moins 64 caractères hexadécimaux ou 43 caractères base64. Ce n'est pas une
-     * mesure d'entropie : la longueur est jugée par l'alphabet, jamais le hasard.
-     */
-    public const int MIN_SECRET_BITS = 256;
-
-    /** S-A04-07 : nombre minimal de caractères distincts d'un secret de production. */
-    public const int MIN_DISTINCT_CHARACTERS = 10;
-
-    /**
-     * S-A04-07 : longueur des séquences qu'un secret de production ne répète jamais.
-     * Dans un secret tiré au hasard, une répétition de 8 caractères n'arrive pas.
-     */
-    private const int REPEAT_WINDOW = 8;
-
-    /** Le marqueur des valeurs d'exemple, refusé où qu'il apparaisse, quelle que soit la casse. */
-    private const string EXAMPLE_MARKER = 'changeme';
 
     /** Variable d'environnement du secret racine. */
     public const string APP_SECRET_ENV_KEY = 'APP_SECRET';
@@ -119,20 +101,33 @@ final class SecretFactory
     }
 
     /**
-     * Clé de signature des jetons CSRF : WAFFLE_CSRF_SECRET quand il est renseigné,
-     * sinon 32 octets dérivés d'APP_SECRET.
+     * Clé de signature des jetons CSRF : WAFFLE_CSRF_SECRET quand il est renseigné et que
+     * la règle l'accepte, sinon 32 octets dérivés d'APP_SECRET. Hors production, un
+     * WAFFLE_CSRF_SECRET refusé cède la place à la dérivation, et `$logger` le signale :
+     * il n'atteint jamais CsrfTokenManager, qui refuserait de démarrer.
+     *
+     * @throws WeakSecretException En production, un secret que la règle refuse.
      */
-    public static function csrf(ConfigInterface $config, string $env): string
+    public static function csrf(ConfigInterface $config, string $env, ?LoggerInterface $logger = null): string
     {
         $isProd = self::isProduction($env);
         $explicit = self::read($config, self::CSRF_SECRET_CONFIG_KEY, CsrfConstant::SECRET_ENV_KEY);
-        if (self::accepts($explicit, CsrfConstant::SECRET_ENV_KEY, $isProd)) {
-            return $explicit;
+        $accepted = self::accepted($explicit, CsrfConstant::SECRET_ENV_KEY, $isProd);
+        if ($accepted !== null) {
+            return $accepted;
         }
 
-        // Hors production, un secret explicite trop court cède la place à la dérivation.
+        if ($explicit !== null) {
+            self::ignored(
+                $logger,
+                CsrfConstant::SECRET_ENV_KEY,
+                'la clé CSRF dérive d\'APP_SECRET, ou à défaut est tirée au hasard',
+            );
+        }
+
         $root = self::read($config, self::APP_SECRET_CONFIG_KEY, self::APP_SECRET_ENV_KEY);
-        if (self::accepts($root, self::APP_SECRET_ENV_KEY, $isProd)) {
+        $root = self::accepted($root, self::APP_SECRET_ENV_KEY, $isProd, lenient: true);
+        if ($root !== null) {
             return hash_hkdf('sha256', $root, CsrfConstant::MIN_SECRET_BYTES, self::CSRF_KEY_INFO);
         }
 
@@ -151,32 +146,25 @@ final class SecretFactory
     }
 
     /**
-     * Secret partagé du pont d'authentification (RFC-021 §4.2), toujours explicite.
+     * Secret partagé du pont d'authentification (RFC-021 §4.2), toujours explicite : la
+     * racine des clés du pont ({@see self::authKeys()}).
      *
-     * Il signe aussi les JWT HS256, dont StaticKeyResolver (auth) refuse une clé trop
-     * pauvre ou le marqueur d'exemple. Hors production, une valeur trop courte ou que ce
-     * résolveur refuserait (le marqueur de `.env.example` compris) vaut absente : un
-     * secret aléatoire propre au processus la remplace, et `$logger` le signale. En
-     * production, une valeur de bonne forme ({@see self::isStrong()}) que ce résolveur
-     * refuserait arrête le démarrage, en français et sans la valeur (S-A04-07).
+     * Hors production, une valeur que la règle refuse (le marqueur de `.env.example`
+     * compris) vaut absente : un secret aléatoire propre au processus la remplace, et
+     * `$logger` le signale. En production, elle arrête le démarrage, en français et
+     * sans la valeur (S-A04-07).
      *
      * @return non-empty-string
      *
-     * @throws UnusableAuthSecretException En production, un secret que StaticKeyResolver refuserait.
+     * @throws WeakSecretException En production, un secret que la règle refuse.
      */
     public static function auth(ConfigInterface $config, string $env, ?LoggerInterface $logger = null): string
     {
         $isProd = self::isProduction($env);
         $candidate = self::read($config, self::AUTH_SECRET_CONFIG_KEY, AuthConstant::SECRET_ENV_KEY);
-        $accepted = self::accepts($candidate, AuthConstant::SECRET_ENV_KEY, $isProd);
-        if ($accepted && self::signsJwt($candidate)) {
-            return $candidate;
-        }
-
-        // En production, un secret de bonne forme que StaticKeyResolver refuserait arrête
-        // le démarrage ici, sur un message français qui nomme la variable (S-A04-07).
-        if ($accepted && $isProd) {
-            throw UnusableAuthSecretException::forVariable(AuthConstant::SECRET_ENV_KEY, self::AUTH_SECRET_CONFIG_KEY);
+        $accepted = self::accepted($candidate, AuthConstant::SECRET_ENV_KEY, $isProd);
+        if ($accepted !== null) {
+            return $accepted;
         }
 
         if ($isProd) {
@@ -189,12 +177,7 @@ final class SecretFactory
         }
 
         if ($candidate !== null) {
-            $logger?->warning(sprintf(
-                '%s est ignoré hors production : trop court, ou refusé comme clé JWT HS256 (valeur '
-                . 'd\'exemple, trop peu d\'octets distincts, séquence répétée). Un secret aléatoire '
-                . 'propre au processus le remplace ; générez-en un : openssl rand -hex 32.',
-                AuthConstant::SECRET_ENV_KEY,
-            ));
+            self::ignored($logger, AuthConstant::SECRET_ENV_KEY, 'un secret aléatoire propre au processus le remplace');
         }
 
         // Hors production : les assertions émises ne sont vérifiables que par ce processus.
@@ -208,11 +191,11 @@ final class SecretFactory
      * usage. Chaque service du pont qui reçoit le même WAFFLE_AUTH_SECRET dérive donc les
      * mêmes clés.
      *
-     * Un secret explicite suit la règle du secret du pont : en production, faible ou
-     * refusé par StaticKeyResolver, il arrête le démarrage ; hors production, il cède
-     * la place à la dérivation, et `$logger` le signale.
+     * Un secret explicite suit la règle du secret du pont : en production, refusé, il
+     * arrête le démarrage ; hors production, il cède la place à la dérivation, et
+     * `$logger` le signale.
      *
-     * @throws UnusableAuthSecretException En production, un secret que StaticKeyResolver refuserait.
+     * @throws WeakSecretException En production, un secret que la règle refuse.
      */
     public static function authKeys(ConfigInterface $config, string $env, ?LoggerInterface $logger = null): AuthKeys
     {
@@ -235,9 +218,24 @@ final class SecretFactory
     }
 
     /**
+     * S-A04-07 : la règle unique, celle de la bibliothèque (KeyMaterial d'utils, qu'auth
+     * et security appliquent aussi). Vrai quand le secret porte au moins 32 octets de
+     * matière de clé (l'hexadécimal et le base64 sont décodés d'abord), dont 10 octets
+     * distincts, sans séquence de 8 octets répétée ni « changeme », dans le texte comme
+     * dans les octets décodés. `openssl rand -hex 32` et `openssl rand -base64 32` y
+     * satisfont ; 32 caractères hexadécimaux (16 octets) non. C'est une règle de forme,
+     * pas une mesure d'entropie : une phrase de passe choisie assez longue peut passer,
+     * c'est pourquoi Setup tire le secret au hasard.
+     */
+    public static function isStrong(#[\SensitiveParameter] string $secret): bool
+    {
+        return KeyMaterial::isStrong($secret);
+    }
+
+    /**
      * Le secret explicite de l'usage `$info`, ou null pour dériver.
      *
-     * @throws UnusableAuthSecretException En production, un secret que StaticKeyResolver refuserait.
+     * @throws WeakSecretException En production, un secret que la règle refuse.
      */
     private static function purposeSecret(
         ConfigInterface $config,
@@ -247,108 +245,66 @@ final class SecretFactory
     ): ?string {
         [$configKey, $envKey] = self::AUTH_PURPOSE_OVERRIDES[$info] ?? ['', ''];
         $candidate = self::read($config, $configKey, $envKey);
-        $accepted = self::accepts($candidate, $envKey, $isProd);
-        if ($accepted && self::signsJwt($candidate)) {
-            return $candidate;
-        }
-
-        if ($accepted && $isProd) {
-            throw UnusableAuthSecretException::forVariable($envKey, $configKey);
+        $accepted = self::accepted($candidate, $envKey, $isProd);
+        if ($accepted !== null) {
+            return $accepted;
         }
 
         if ($candidate !== null) {
-            $logger?->warning(sprintf(
-                '%s est ignoré hors production : trop court, ou refusé comme clé (valeur d\'exemple, '
-                . 'trop peu d\'octets distincts, séquence répétée). La clé de cet usage dérive de %s.',
-                $envKey,
-                AuthConstant::SECRET_ENV_KEY,
-            ));
+            self::ignored($logger, $envKey, sprintf('la clé de cet usage dérive de %s', AuthConstant::SECRET_ENV_KEY));
         }
 
         return null;
     }
 
     /**
-     * Vrai quand StaticKeyResolver (auth) accepte le secret comme clé HS256 : c'est sa
-     * règle qui juge, jamais une copie qui pourrait diverger.
-     */
-    private static function signsJwt(#[\SensitiveParameter] string $secret): bool
-    {
-        try {
-            new StaticKeyResolver(['HS256' => $secret]);
-        } catch (MissingAuthSecretException) {
-            return false;
-        }
-
-        return true;
-    }
-
-    /**
-     * S-A04-07 : une heuristique de forme, pas une mesure d'entropie. Vrai quand le
-     * secret compte au moins 64 caractères hexadécimaux ou 43 caractères base64
-     * ({@see self::MIN_SECRET_BITS} bits nominaux selon l'alphabet), au moins
-     * {@see self::MIN_DISTINCT_CHARACTERS} caractères distincts, ne répète aucune
-     * séquence de 8 caractères et ne contient pas « ChangeMe ». `openssl rand -hex 32`
-     * et `openssl rand -base64 32` y satisfont ; 32 fois le même caractère, une valeur
-     * d'exemple répétée ou 32 caractères hexadécimaux non. Une phrase de passe choisie
-     * assez longue peut aussi passer : c'est pourquoi Setup tire le secret au hasard.
-     */
-    public static function isStrong(#[\SensitiveParameter] string $secret): bool
-    {
-        $bitsPerCharacter = preg_match('/^[0-9a-fA-F]+$/', $secret) === 1 ? 4 : 6;
-
-        return (
-            (strlen($secret) * $bitsPerCharacter) >= self::MIN_SECRET_BITS
-            && count(array_unique(str_split($secret))) >= self::MIN_DISTINCT_CHARACTERS
-            && !str_contains(strtolower($secret), self::EXAMPLE_MARKER)
-            && !self::repeatsASequence($secret)
-        );
-    }
-
-    /**
-     * Le secret lu est-il utilisable ? En production, une valeur renseignée doit être
-     * forte, sinon le démarrage est refusé ; hors production, 32 octets suffisent.
+     * Le secret lu s'il est utilisable, sinon null. Il doit passer la règle ({@see self::isStrong()}) ;
+     * en production, une valeur renseignée qu'elle refuse arrête le démarrage. Hors
+     * production, `$lenient` (APP_SECRET seul, qui n'est jamais une clé) se contente de
+     * 32 octets.
      *
      * @param non-empty-string|null $value
      *
-     * @phpstan-assert-if-true non-empty-string $value
+     * @return non-empty-string|null
      *
-     * @throws RuntimeException Un secret faible en production.
+     * @throws WeakSecretException En production, un secret que la règle refuse.
      */
-    private static function accepts(#[\SensitiveParameter] ?string $value, string $envKey, bool $isProd): bool
-    {
+    private static function accepted(
+        #[\SensitiveParameter]
+        ?string $value,
+        string $envKey,
+        bool $isProd,
+        bool $lenient = false,
+    ): ?string {
         if ($value === null) {
-            return false;
+            return null;
         }
 
-        if (!$isProd) {
-            return strlen($value) >= CsrfConstant::MIN_SECRET_BYTES;
+        if (!$isProd && $lenient) {
+            return strlen($value) >= CsrfConstant::MIN_SECRET_BYTES ? $value : null;
         }
 
-        if (!self::isStrong($value)) {
-            throw new RuntimeException(sprintf(
-                '%s est trop faible pour la production : il faut au moins 64 caractères hexadécimaux '
-                . 'ou 43 caractères base64, dont %d distincts, sans séquence répétée ni valeur '
-                . 'd\'exemple (« ChangeMe »). Générez-le au hasard : openssl rand -hex 32.',
-                $envKey,
-                self::MIN_DISTINCT_CHARACTERS,
-            ));
+        if (self::isStrong($value)) {
+            return $value;
         }
 
-        return true;
+        if ($isProd) {
+            throw WeakSecretException::forVariable($envKey);
+        }
+
+        return null;
     }
 
-    /** Vrai quand une séquence de {@see self::REPEAT_WINDOW} caractères revient plus loin. */
-    private static function repeatsASequence(#[\SensitiveParameter] string $secret): bool
+    /** Hors production : un secret refusé est ignoré, et le journal le dit sans la valeur. */
+    private static function ignored(?LoggerInterface $logger, string $envKey, string $replacement): void
     {
-        $last = strlen($secret) - self::REPEAT_WINDOW;
-        for ($offset = 0; $offset < $last; $offset++) {
-            if (strpos($secret, substr($secret, $offset, self::REPEAT_WINDOW), $offset + 1) !== false) {
-                return true;
-            }
-        }
-
-        return false;
+        $logger?->warning(sprintf(
+            '%s est ignoré hors production : la règle des secrets le refuse (moins de 32 octets de '
+            . 'matière de clé une fois l\'hexadécimal ou le base64 décodé, moins de 10 octets distincts, '
+            . 'séquence de 8 octets répétée ou « changeme ») ; %s. Générez-en un : openssl rand -hex 32.',
+            $envKey,
+            $replacement,
+        ));
     }
 
     /**

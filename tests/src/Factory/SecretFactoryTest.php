@@ -4,18 +4,18 @@ declare(strict_types=1);
 
 namespace AppTests\Factory;
 
-use App\Exception\UnusableAuthSecretException;
+use App\Exception\WeakSecretException;
 use App\Factory\SecretFactory;
 use AppTests\AbstractTestCase;
 use AppTests\Fixture\RecordingLogger;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use RuntimeException;
-use Waffle\Commons\Auth\Exception\MissingAuthSecretException;
 use Waffle\Commons\Auth\Jwt\Key\StaticKeyResolver;
 use Waffle\Commons\Contracts\Config\ConfigInterface;
 use Waffle\Commons\Contracts\Constant\Constant;
 use Waffle\Commons\Security\Csrf\CsrfTokenManager;
+use Waffle\Commons\Utils\Security\KeyMaterial;
 
 /**
  * APP_SECRET, secret racine : la clé CSRF en dérive (HKDF-SHA256) quand
@@ -195,6 +195,70 @@ final class SecretFactoryTest extends AbstractTestCase
             SecretFactory::csrf($withoutCsrf, Constant::ENV_DEV),
             SecretFactory::csrf($withShort, Constant::ENV_DEV),
         );
+    }
+
+    /**
+     * S-A04-07 : la règle unique (KeyMaterial) juge aussi un WAFFLE_CSRF_SECRET explicite
+     * hors production. Refusé, il cède la place à la dérivation d'APP_SECRET, ou à défaut à
+     * une clé aléatoire, et le journal le dit en français, sans la valeur : jamais il
+     * n'atteint CsrfTokenManager, qui refuserait de démarrer en anglais.
+     *
+     * @return iterable<string, array{string}>
+     */
+    public static function weakCsrfSecretsInDevelopment(): iterable
+    {
+        yield '40 fois le même caractère' => [str_repeat('c', 40)];
+        yield 'le marqueur public' => [SecretFactory::PLACEHOLDER];
+        yield '128 bits en hexadécimal' => [bin2hex(random_bytes(16))];
+        yield 'changeme caché dans l\'hexadécimal' => [bin2hex('Xchangeme' . random_bytes(31))];
+    }
+
+    #[Test]
+    #[DataProvider('weakCsrfSecretsInDevelopment')]
+    public function in_development_a_weak_csrf_secret_gives_way_to_derivation_with_a_warning(string $weak): void
+    {
+        $root = self::strong('r');
+        $logger = new RecordingLogger();
+
+        $key = SecretFactory::csrf(
+            $this->config(['waffle.secret' => $root, 'waffle.security.csrf.secret' => $weak]),
+            Constant::ENV_DEV,
+            $logger,
+        );
+
+        self::assertSame(SecretFactory::csrf($this->config(['waffle.secret' => $root]), Constant::ENV_DEV), $key);
+        new CsrfTokenManager(secret: $key);
+        self::assertSame(['warning'], $logger->levels);
+        $message = implode("\n", $logger->messages);
+        self::assertStringContainsString('WAFFLE_CSRF_SECRET est ignoré hors production', $message);
+        self::assertStringNotContainsString($weak, $message);
+    }
+
+    #[Test]
+    #[DataProvider('weakCsrfSecretsInDevelopment')]
+    public function in_test_a_weak_csrf_secret_without_app_secret_gives_a_random_key(string $weak): void
+    {
+        $config = $this->config(['waffle.security.csrf.secret' => $weak]);
+
+        $key = SecretFactory::csrf($config, Constant::ENV_TEST);
+
+        self::assertNotSame($weak, $key);
+        self::assertNotSame($key, SecretFactory::csrf($config, Constant::ENV_TEST));
+        new CsrfTokenManager(secret: $key);
+    }
+
+    #[Test]
+    public function in_development_a_strong_csrf_secret_is_kept_without_a_warning(): void
+    {
+        $logger = new RecordingLogger();
+        $strong = bin2hex(random_bytes(32));
+
+        self::assertSame($strong, SecretFactory::csrf(
+            $this->config(['waffle.security.csrf.secret' => $strong]),
+            Constant::ENV_DEV,
+            $logger,
+        ));
+        self::assertSame([], $logger->levels);
     }
 
     #[Test]
@@ -417,7 +481,9 @@ final class SecretFactoryTest extends AbstractTestCase
         yield '128 bits en hexadécimal' => [bin2hex(random_bytes(16))];
         yield 'base64 de 24 octets' => [base64_encode(random_bytes(24))];
         yield 'motif répété' => [str_repeat(substr(hash('sha256', 'motif'), 0, 16), 4)];
-        yield 'peu de caractères distincts' => [strtr(bin2hex(random_bytes(32)), 'abcdef89', '01234567')];
+        yield 'peu d\'octets distincts' => [bin2hex(str_repeat('abcdefghi', 4))];
+        yield 'changeme caché dans l\'hexadécimal' => [bin2hex('Xchangeme' . random_bytes(31))];
+        yield 'changeme caché dans le base64' => [base64_encode(random_bytes(10) . 'CHANGEME' . random_bytes(15))];
     }
 
     /**
@@ -431,10 +497,7 @@ final class SecretFactoryTest extends AbstractTestCase
             SecretFactory::auth($this->config(['waffle.auth.secret' => str_repeat('a', 64)]), Constant::ENV_PROD);
             self::fail('Secret faible accepté.');
         } catch (RuntimeException $e) {
-            self::assertStringContainsString(
-                'au moins 64 caractères hexadécimaux ou 43 caractères base64',
-                $e->getMessage(),
-            );
+            self::assertStringContainsString('au moins 32 octets de matière de clé', $e->getMessage());
             self::assertStringNotContainsString('bits', $e->getMessage());
         }
     }
@@ -503,38 +566,46 @@ final class SecretFactoryTest extends AbstractTestCase
     }
 
     /**
-     * S-A04-07 : le cas du sceptique. Une clé base64 de 44 caractères passe la règle de
-     * forme ({@see SecretFactory::isStrong()}), mais ses 32 octets décodés répètent une
-     * séquence de 8 octets, décalée d'un nombre d'octets qui n'est pas un multiple de 3 :
-     * le texte encodé n'en montre rien. StaticKeyResolver (auth) la refuse. En
-     * production, le refus est le nôtre, en français, et nomme la variable sans la valeur.
+     * S-A04-07 : le cas du sceptique. Une clé base64 de 44 caractères dont les 32 octets
+     * décodés répètent une séquence de 8 octets, décalée d'un nombre d'octets qui n'est
+     * pas un multiple de 3 : le texte encodé n'en montre rien. La règle unique
+     * (KeyMaterial, celle d'auth et de security) juge les octets décodés et la refuse ;
+     * en production, le refus est le nôtre, en français, et nomme la variable sans la valeur.
+     *
+     * @return iterable<string, array{string, string}>
      */
-    #[Test]
-    public function production_refuses_in_french_an_auth_secret_the_jwt_resolver_would_refuse(): void
+    public static function hiddenRepeatTargets(): iterable
     {
+        yield 'APP_SECRET' => ['waffle.secret', 'APP_SECRET'];
+        yield 'WAFFLE_CSRF_SECRET' => ['waffle.security.csrf.secret', 'WAFFLE_CSRF_SECRET'];
+        yield 'WAFFLE_AUTH_SECRET' => ['waffle.auth.secret', 'WAFFLE_AUTH_SECRET'];
+    }
+
+    #[Test]
+    #[DataProvider('hiddenRepeatTargets')]
+    public function production_refuses_in_french_a_key_whose_decoded_bytes_repeat(
+        string $configKey,
+        string $envKey,
+    ): void {
         $key = self::keyWithAHiddenRepeat();
         self::assertSame(44, strlen($key));
-        self::assertTrue(SecretFactory::isStrong($key));
-        $authRefusal = null;
-        try {
-            new StaticKeyResolver(['HS256' => $key]);
-        } catch (MissingAuthSecretException $e) {
-            $authRefusal = $e;
-        }
+        self::assertFalse(SecretFactory::isStrong($key));
+        self::assertFalse(KeyMaterial::isStrong($key));
 
-        self::assertNotNull($authRefusal, 'StaticKeyResolver a accepté la clé : le cas du sceptique ne tient plus.');
+        $valid = self::strong('v');
+        $config = $this->config(['waffle.secret' => $valid, 'waffle.auth.secret' => $valid, $configKey => $key]);
 
         $refusal = null;
         try {
-            SecretFactory::auth($this->config(['waffle.auth.secret' => $key]), Constant::ENV_PROD);
-        } catch (UnusableAuthSecretException $e) {
+            $envKey === 'WAFFLE_AUTH_SECRET'
+                ? SecretFactory::auth($config, Constant::ENV_PROD)
+                : SecretFactory::csrf($config, Constant::ENV_PROD);
+        } catch (WeakSecretException $e) {
             $refusal = $e;
         }
 
-        self::assertNotNull($refusal, 'Secret du pont refusé par auth accepté en production.');
-        self::assertInstanceOf(RuntimeException::class, $refusal);
-        self::assertStringContainsString('WAFFLE_AUTH_SECRET', $refusal->getMessage());
-        self::assertStringContainsString('refusé comme clé JWT HS256', $refusal->getMessage());
+        self::assertNotNull($refusal, $envKey . ' aux octets répétés accepté en production.');
+        self::assertStringContainsString($envKey . ' est trop faible pour la production', $refusal->getMessage());
         self::assertStringNotContainsString($key, $refusal->getMessage());
     }
 

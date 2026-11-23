@@ -263,7 +263,7 @@ final class PerPurposeKeysTest extends AbstractTestCase
         SecretFactory::authKeys($config, Constant::ENV_PROD);
     }
 
-    /** En production, un secret explicite de bonne forme que la règle d'auth refuse arrête le démarrage. */
+    /** En production, un secret explicite aux octets décodés répétés arrête le démarrage. */
     #[Test]
     public function production_refuses_an_explicit_purpose_secret_auth_would_refuse(): void
     {
@@ -273,7 +273,7 @@ final class PerPurposeKeysTest extends AbstractTestCase
         ]);
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessageMatches('/WAFFLE_AUTH_ASSERTION_SECRET .*refusé comme clé JWT HS256/');
+        $this->expectExceptionMessageMatches('/WAFFLE_AUTH_ASSERTION_SECRET est trop faible pour la production/');
 
         SecretFactory::authKeys($config, Constant::ENV_PROD);
     }

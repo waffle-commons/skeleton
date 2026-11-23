@@ -326,7 +326,7 @@ final class AppKernelFactory
         // la production refuse de démarrer.
         $container->set(
             CsrfTokenManagerInterface::class,
-            new CsrfTokenManager(secret: SecretFactory::csrf($config, $env)),
+            new CsrfTokenManager(secret: SecretFactory::csrf($config, $env, self::securityLogger())),
         );
 
         // STAB-01 (Beta-1) : plus de GlobalsFactory statique — WaffleRuntime construit

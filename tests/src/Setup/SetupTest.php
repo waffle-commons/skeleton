@@ -8,6 +8,7 @@ use App\Factory\SecretFactory;
 use AppTests\AbstractTestCase;
 use PHPUnit\Framework\Attributes\Test;
 use Scripts\Setup;
+use Waffle\Commons\Utils\Security\KeyMaterial;
 
 /**
  * Le script de mise en place, joué sur un projet jetable sous var/cache/phpunit :
@@ -46,9 +47,12 @@ final class SetupTest extends AbstractTestCase
             self::assertMatchesRegularExpression('/^[0-9a-f]{64}$/', $env[$key] ?? '', $key);
         }
 
-        // S-A04-07 : les secrets tirés passent la règle de forme de la production.
-        self::assertTrue(SecretFactory::isStrong($env['APP_SECRET'] ?? ''));
-        self::assertTrue(SecretFactory::isStrong($env['WAFFLE_AUTH_SECRET'] ?? ''));
+        // S-A04-07 : les secrets tirés passent la règle unique (KeyMaterial), celle de la
+        // production comme celle d'auth et de security.
+        foreach (['APP_SECRET', 'WAFFLE_AUTH_SECRET'] as $key) {
+            self::assertTrue(SecretFactory::isStrong($env[$key] ?? ''), $key);
+            self::assertTrue(KeyMaterial::isStrong($env[$key] ?? ''), $key);
+        }
 
         // Le DSN Redis porte le mot de passe tiré pour REDIS_PASSWORD, pas un autre.
         self::assertSame('redis://:' . ($env['REDIS_PASSWORD'] ?? '') . '@waffle-redis:6379', $env['REDIS_DSN'] ?? '');
