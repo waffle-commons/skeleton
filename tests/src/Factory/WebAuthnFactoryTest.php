@@ -8,6 +8,7 @@ use App\Factory\WebAuthnFactory;
 use App\Security\WebAuthn\CacheSharedStore;
 use App\Security\WebAuthn\RedisSharedStore;
 use App\Security\WebAuthn\SharedChallengeStore;
+use App\Security\WebAuthn\SignCountRegressionException;
 use AppTests\AbstractTestCase;
 use AppTests\Fixture\ArrayConfig;
 use AppTests\Fixture\RecordingLogger;
@@ -93,20 +94,58 @@ final class WebAuthnFactoryTest extends AbstractTestCase
         self::assertNotNull($after->findByCredentialId('id-1'));
     }
 
-    /** Le dépôt offre la comparaison atomique du compteur : l'authenticator ne s'en plaint pas. */
+    /**
+     * S-WA-03 : sur Redis, le dépôt offre la comparaison atomique du compteur (script
+     * Lua) : l'authenticator s'en sert et ne s'en plaint pas.
+     */
     #[Test]
-    public function the_reference_repository_raises_no_clone_detection_warning(): void
+    public function the_redis_backed_repository_claims_compare_and_set(): void
     {
         $logger = new RecordingLogger();
         $container = new Container();
 
-        WebAuthnFactory::register($container, new ArrayConfig([]), new ArrayCache(), $logger);
+        // Aucune commande n'est envoyée : le pool ne se connecte qu'au premier emprunt.
+        WebAuthnFactory::register(
+            $container,
+            new ArrayConfig(['waffle.cache.adapter' => 'redis']),
+            new ArrayCache(),
+            $logger,
+        );
 
         self::assertInstanceOf(
             SignCountCompareAndSetInterface::class,
             $container->get(CredentialRepositoryInterface::class),
         );
         self::assertSame([], $logger->levels);
+    }
+
+    /**
+     * S-WA-03 : le cache PSR-16 n'a pas de comparaison atomique (une lecture, puis une
+     * écriture). Le dépôt branché dessus ne prétend donc pas en offrir une :
+     * l'authenticator le sait, le dit dans le journal, et écrit le compteur par
+     * `updateSignCount()`, qui refuse tout recul.
+     */
+    #[Test]
+    public function a_cache_backed_repository_does_not_claim_compare_and_set(): void
+    {
+        $logger = new RecordingLogger();
+        $container = new Container();
+
+        WebAuthnFactory::register($container, new ArrayConfig([]), new ArrayCache(), $logger);
+
+        $repository = $container->get(CredentialRepositoryInterface::class);
+        self::assertInstanceOf(CredentialRepositoryInterface::class, $repository);
+        self::assertNotInstanceOf(SignCountCompareAndSetInterface::class, $repository);
+        self::assertSame(['warning'], $logger->levels);
+
+        // Le dépôt reste complet : enregistrement, lecture et compteur monotone.
+        $repository->save(new RegisteredCredential('id-1', 'cle', 'user-a', 4));
+        $repository->updateSignCount('id-1', 5);
+        self::assertSame(5, $repository->findByCredentialId('id-1')?->signCount());
+        self::assertCount(1, $repository->findByUserHandle('user-a'));
+
+        $this->expectException(SignCountRegressionException::class);
+        $repository->updateSignCount('id-1', 5);
     }
 
     #[Test]

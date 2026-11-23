@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Factory;
 
 use App\Security\WebAuthn\CacheSharedStore;
+use App\Security\WebAuthn\PlainWriteCredentialRepository;
 use App\Security\WebAuthn\RedisSharedStore;
 use App\Security\WebAuthn\SharedChallengeStore;
 use App\Security\WebAuthn\SharedCredentialRepository;
@@ -86,15 +87,29 @@ final class WebAuthnFactory
     ): WebAuthnAuthenticator {
         $verifier = self::verifier($config);
         $store = self::store($config, $cache);
-        $credentials = new SharedCredentialRepository($store);
+        $shared = new SharedCredentialRepository($store);
+        $credentials = self::credentials($store, $shared);
         $challenges = new SharedChallengeStore($store);
         $registrations = new SharedRegistrationStore($store);
         $container->set(CredentialRepositoryInterface::class, $credentials);
-        $container->set(SharedCredentialRepository::class, $credentials);
+        $container->set(SharedCredentialRepository::class, $shared);
         $container->set(SharedChallengeStore::class, $challenges);
         $container->set(SharedRegistrationStore::class, $registrations);
         $container->set(WebAuthnCeremony::class, new WebAuthnCeremony($verifier, $credentials, $registrations));
 
         return new WebAuthnAuthenticator($verifier, $challenges, $credentials, $logger);
+    }
+
+    /**
+     * S-WA-03 : le dépôt ne promet la comparaison atomique du compteur que sur Redis
+     * (script Lua). Sur le cache PSR-16, qui lit puis écrit, il ne la promet pas :
+     * l'authenticator le signale dans le journal et écrit le compteur par
+     * `updateSignCount()`, qui refuse tout recul.
+     */
+    private static function credentials(
+        SharedStoreInterface $store,
+        SharedCredentialRepository $shared,
+    ): CredentialRepositoryInterface {
+        return $store instanceof RedisSharedStore ? $shared : new PlainWriteCredentialRepository($shared);
     }
 }
