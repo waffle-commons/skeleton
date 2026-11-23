@@ -117,21 +117,147 @@ final class AppKernelFactory
         // le confort du développement local).
         self::assertNotDebugInProduction($env, $debug);
 
-        /** @var string $root */
-        $root = APP_ROOT;
-        $rootConfig = $root . DIRECTORY_SEPARATOR . APP_CONFIG;
-
-        $isDev = $env === Constant::ENV_DEV;
-
         // DIAG-03 (dev) : registre des connexions ouvertes à portée requête. Injecté
         // dans les propriétaires de connexions (pool PDO, Redis, flux) et inspecté
         // par OrphanedConnectionListener en fin de requête. Null en prod ⇒ aucun coût.
-        $connectionTracker = $isDev ? new ConnectionTracker() : null;
+        $connectionTracker = $env === Constant::ENV_DEV ? new ConnectionTracker() : null;
 
         // 1. Instanciation du Container concret (paquet waffle-commons/container).
         // DIAG-02 (dev) : lock() refuse de démarrer si un service partagé garde un
         // état mutable sans implémenter ResettableInterface (scan worker-safety).
-        $container = new Container(strictComplianceScan: $isDev);
+        $container = new Container(strictComplianceScan: $connectionTracker !== null);
+
+        // 1-bis-2-3. Les factories PSR-17 + le traceur, la configuration.
+        $http = self::registerHttpKit($container, $connectionTracker, $debug);
+        $settings = self::loadSettings($container, $env, $debug);
+        $config = $settings->config;
+        $httpClient = self::buildHttpClient($container, $config, $http);
+
+        // 3-bis. Pont d'Authentification Universel (RFC-021, paquet waffle-commons/auth) :
+        // schémas entrants, câblés dans une fabrique dédiée. Le secret est résolu ici
+        // une seule fois : il sert aussi à la propagation sortante (étape 4-bis).
+        $authSecret = SecretFactory::auth($config, $env);
+
+        // 3-ter. Cache PSR-16 (RFC-013), pool de connexions + migration runner (RFC-022).
+        //     Construits avant le pont : le magasin de défis WebAuthn vit dans le cache
+        //     partagé. Ils ne dépendent que de la configuration et du traceur de connexions.
+        $connectionPool = self::buildConnectionPool($config, $connectionTracker);
+        $rawCache = self::registerDataServices(
+            $container,
+            $settings->root,
+            $config,
+            $connectionPool,
+            $connectionTracker,
+        );
+
+        $authBridge = self::wireUniversalAuthBridge($container, $config, $authSecret, $rawCache);
+
+        // 3. Instanciation de Security (paquet waffle-commons/security).
+        $security = new Security($config);
+
+        // 4. Décoration du container par le SecureContainer (secureContainer()).
+        $securityContext = self::securityContext($container);
+        $secureContainer = self::secureContainer($container, $security, $securityContext);
+
+        // 4-bis. Propagation sortante (RFC-021 §4.7) : le client PSR-18 est décoré —
+        // toute requête vers un hôte de `waffle.auth.assert_hosts` porte l'assertion
+        // signée quand une identité est active. La variante « settling » garde un lot
+        // concurrent sous les décorateurs de résilience (RFC-024 §3.3).
+        $authenticatedClient = self::buildAuthenticatedClient($config, $securityContext, $authSecret, $httpClient);
+
+        // 5. Instanciation des middlewares du pipeline : gestion d'erreurs d'abord.
+        $stack = self::newStack($http, $debug);
+
+        // 5t. Télémétrie (AXE 5 / OBS-02) — endpoint /waffle-metrics + métriques de
+        //     requête. Compteurs en mémoire partagée APCu (jamais sur le tas worker) ;
+        //     repli no-op (NullMetricsRegistry) sans APCu. Placé tôt : /waffle-metrics
+        //     court-circuite avant le pipeline applicatif et applique sa propre sécurité
+        //     fail-closed, réglée par `waffle.telemetry.metrics.*` (S-A01-08) : le jeton
+        //     porteur ou une adresse de la liste, rien par défaut (MetricsFactory). Le
+        //     TracingMiddleware ouvre le span serveur racine (extraction du `traceparent`
+        //     entrant) et compte requêtes + durées (no-op tant que le tracer est le NullTracer).
+        $metricStore = MetricsFactory::store();
+        $metricsRegistry = MetricsFactory::registry($metricStore);
+        $container->set(MetricsRegistryInterface::class, $metricsRegistry);
+
+        // 5u. Le cache PSR-16 et le pool (construits à l'étape 3-ter) servent les
+        //     sondes de disponibilité (5w) et le routeur.
+
+        // 5v. AXE 5 / OBS-02 : décorateur cache-hit-ratio — enveloppe le cache partagé
+        //     pour alimenter `waffle_cache_hits_total` / `_misses_total` dans le registre
+        //     APCu (jamais sur le tas worker), exposés via /waffle-metrics. Réenregistré
+        //     dans le conteneur : Router et tout consommateur reçoivent la version mesurée.
+        $cache = new MeteredCache($rawCache, $metricsRegistry);
+        $container->set(CacheInterface::class, $cache);
+
+        $assembly = new KernelAssembly($settings, $container, $http, $securityContext, $metricsRegistry);
+        self::mountObservability($assembly, $stack, $connectionPool, $rawCache, $metricStore);
+        self::mountEdge($assembly, $stack, $authBridge);
+
+        // 5b. Mise en place du dispatcher d'événements et de ses listeners découverts.
+        $listenerProvider = self::discoverListeners($settings);
+        $eventDispatcher = new EventDispatcher($listenerProvider);
+
+        // 6. Logger du kernel. Le kernel lui-même est construit plus bas (étape 9),
+        //    une fois tous ses collaborateurs prêts — injection par constructeur (ARCH-03).
+        $kernelLogger = new StreamLogger(channel: LogChannel::CORE);
+
+        // 6-net. Résilience sortante (NET-02/03, RFC-024 §3.3) : les clients sortants
+        //     enregistrés sont RetryingClient(CircuitBreakerClient(…)) — reprises bornées
+        //     des méthodes idempotentes, disjoncteur par origine dont l'état vit dans
+        //     Redis. Ses transitions partent en événements PSR-14 (CircuitStateChanged)
+        //     et en métriques (/waffle-metrics) : il lui faut le dispatcher et le
+        //     registre, d'où sa place ici. Les identifiants restent sous les reprises,
+        //     réappliqués à chaque tentative.
+        HttpClientFactory::register(
+            $container,
+            $config,
+            $httpClient,
+            $authenticatedClient,
+            new CircuitObservers($eventDispatcher, $metricsRegistry, $kernelLogger),
+        );
+
+        // 6-reactive, 6-async, DIAG-03 : les listeners de fin de requête.
+        self::registerFinishRequestListeners($container, $listenerProvider, $kernelLogger, $connectionTracker);
+
+        // 6a. Câblage découplé du trio terminal (Beta 2 — Phase 4).
+        // La factory ne construit plus les services à la main : elle déclare des
+        // définitions dans le Container, et AbstractKernel::handle() les résout
+        // à la volée via le standard PSR-11 (Container::build() invoque chaque
+        // Closure avec lui-même en argument, cf. container/src/Container.php).
+        // Le dispatcher d'événements est capturé dans la closure pour rester
+        // injecté sans dépendre d'un slot supplémentaire dans le conteneur.
+        self::registerTerminalHandlers($container, $eventDispatcher);
+
+        // 8. Le routeur et l'application derrière lui (mountApplication()).
+        self::mountApplication($assembly, $stack, $secureContainer, $cache, $connectionPool);
+
+        // 9. Construction du Kernel par injection de constructeur (ARCH-03) : tous les
+        //    collaborateurs requis sont prêts (config, conteneur sécurisé, sécurité,
+        //    pile de middlewares, dispatcher) — plus de setters ni d'objet à moitié construit.
+        $kernel = new Kernel(
+            config: $config,
+            container: $secureContainer,
+            security: $security,
+            middlewareStack: $stack,
+            logger: $kernelLogger,
+        );
+        // L'event dispatcher est le SEUL collaborateur optionnel (les hooks de cycle
+        // de vie sont inertes sans lui) — câblé via le setter dédié au boot (ARCH-03).
+        $kernel->setEventDispatcher($eventDispatcher);
+
+        return $kernel;
+    }
+
+    /**
+     * Le registre de connexions (dev), les factories PSR-17 et le traceur, enregistrés
+     * dans le conteneur.
+     */
+    private static function registerHttpKit(
+        Container $container,
+        ?ConnectionTracker $connectionTracker,
+        bool $debug,
+    ): HttpKit {
         // Tracer enregistré comme service partagé ⇒ vidé à chaque boucle worker par
         // Container::reset() (ResettableInterface), jamais propagé entre requêtes.
         if ($connectionTracker !== null) {
@@ -161,83 +287,111 @@ final class AppKernelFactory
         // par le client HTTP + le TracingMiddleware (une seule trace de bout en bout).
         // [DXP-01] En debug, le traceur compte aussi les requêtes en base (ProfilerFactory).
         $tracer = ProfilerFactory::tracer(new NullTracer(), $debug);
-        $tracePropagator = new NullTextMapPropagator();
         $container->set(TracerInterface::class, $tracer);
+
+        return new HttpKit($responseFactory, $streamFactory, $tracer, new NullTextMapPropagator());
+    }
+
+    /**
+     * 2-3. Le registre d'environnement, la configuration, les hôtes de confiance et
+     * le gestionnaire CSRF.
+     */
+    private static function loadSettings(Container $container, string $env, bool $debug): KernelSettings
+    {
+        /** @var string $root */
+        $root = APP_ROOT;
 
         // 2. Construction du registre d'environnement à partir des fichiers .env
         //    et de l'environnement processus (durcissement Beta-1 : DotEnv ne mute
         //    plus l'environnement PHP global ; on le fusionne ici avec l'env vivant
         //    du processus. L'env processus l'emporte en cas de conflit, ce qui
         //    permet aux valeurs Docker/K8s d'écraser les défauts du .env).
-        $processEnv = getenv();
-        $envRegistry = array_merge(new DotEnv($root)->load(), $processEnv);
+        $envRegistry = array_merge(new DotEnv($root)->load(), getenv());
 
         // 3. Instanciation de la Config concrète (paquet waffle-commons/config), avec
         //    son repli fail-closed (loadConfig()).
-        $config = self::loadConfig($env, $rootConfig, $envRegistry);
+        $config = self::loadConfig($env, $root . DIRECTORY_SEPARATOR . APP_CONFIG, $envRegistry);
         // Exposée dans le conteneur pour l'injection dans les contrôleurs
         // (ex. AuthDemoController) via le résolveur d'arguments PSR-11.
         $container->set(ConfigInterface::class, $config);
-        // STAB-01 (Beta-1) : plus de GlobalsFactory statique — WaffleRuntime construit
-        // sa propre instance par processus. L'enforcement des hôtes de confiance vit
-        // dans TrustedHostMiddleware (RFC-003 §3.2).
-        $trustedHosts = self::trustedHosts($config, $envRegistry);
 
         // SEC-01 (Beta-1, option C) : gestionnaire CSRF sans état, basé sur un HMAC
         // lié à un SID anonyme par navigateur. La clé est WAFFLE_CSRF_SECRET, ou à
         // défaut dérive d'APP_SECRET (SecretFactory::csrf()) ; sans l'un ni l'autre,
         // la production refuse de démarrer.
-        $csrfTokenManager = new CsrfTokenManager(secret: SecretFactory::csrf($config, $env));
-        $container->set(CsrfTokenManagerInterface::class, $csrfTokenManager);
+        $container->set(
+            CsrfTokenManagerInterface::class,
+            new CsrfTokenManager(secret: SecretFactory::csrf($config, $env)),
+        );
 
-        // Client HTTP PSR-18 brut (paquet waffle-commons/http-client). Il n'est
-        // PAS enregistré tel quel : il sert de transport au décorateur
-        // AuthenticatedSettlingClient du pont d'authentification (RFC-021 §4.7),
-        // puis les deux sont enveloppés des décorateurs de résilience (étape 6-net)
-        // et enregistrés sous ClientInterface et ConcurrentClientInterface — ainsi
-        // tout consommateur hérite des reprises, du disjoncteur et de la propagation
-        // d'assertion sortante. Durci SEC-02 : un SsrfGuard résout et épingle chaque hôte sortant
+        // STAB-01 (Beta-1) : plus de GlobalsFactory statique — WaffleRuntime construit
+        // sa propre instance par processus. L'enforcement des hôtes de confiance vit
+        // dans TrustedHostMiddleware (RFC-003 §3.2).
+        return new KernelSettings($env, $debug, $root, $config, self::trustedHosts($config, $envRegistry));
+    }
+
+    /**
+     * Client HTTP PSR-18 brut (paquet waffle-commons/http-client). Il n'est PAS
+     * enregistré tel quel : il sert de transport au décorateur
+     * AuthenticatedSettlingClient du pont d'authentification (RFC-021 §4.7), puis
+     * les deux sont enveloppés des décorateurs de résilience (étape 6-net) et
+     * enregistrés sous ClientInterface et ConcurrentClientInterface — ainsi tout
+     * consommateur hérite des reprises, du disjoncteur et de la propagation
+     * d'assertion sortante.
+     */
+    private static function buildHttpClient(Container $container, Config $config, HttpKit $http): Client
+    {
+        // Durci SEC-02 : un SsrfGuard résout et épingle chaque hôte sortant
         // (CURLOPT_RESOLVE anti-rebinding) et refuse toute adresse privée /
         // loopback / réservée. `waffle.security.ssrf.allowed_hosts` exempte les
         // backends internes de confiance (noms exacts ou CIDR ; vide ⇒ strict).
         $ssrfAllowedHosts = ConfigList::strings($config, 'waffle.security.ssrf.allowed_hosts');
-        // Le traceur + le propagateur W3C sont passés au client : chaque requête
-        // sortante porte alors le `traceparent` de la trace active (no-op par défaut ;
-        // actif dès que le pont OTel est branché). SEC-02 SSRF reste en amont.
-        // Les délais de transfert (NET-02) viennent de `waffle.http_client.resilience.*` :
-        // jamais infinis, bornés par le contrat TimeoutPolicy.
-        $httpClient = new Client(
-            $responseFactory,
-            $streamFactory,
-            new SsrfGuard(allowedHosts: $ssrfAllowedHosts),
-            $tracer,
-            $tracePropagator,
-        )->withTimeouts(HttpClientFactory::timeouts($config));
+
         // ASYNC-02 : le même client implémente ConcurrentClientInterface (fan-out
         // sortant en parallèle), exposé sous ce contrat à l'étape 6-net pour que les
         // consommateurs (ConcurrentDemoController) en dépendent sans le concret ;
         // une RequestFactory PSR-17 est fournie pour construire le lot de requêtes.
         $container->set(RequestFactoryInterface::class, new RequestFactory());
 
-        // 3-bis. Pont d'Authentification Universel (RFC-021, paquet waffle-commons/auth) :
-        // schémas entrants, câblés dans une fabrique dédiée. Le secret est résolu ici
-        // une seule fois : il sert aussi à la propagation sortante (étape 4-bis).
-        $authSecret = SecretFactory::auth($config, $env);
+        // Le traceur + le propagateur W3C sont passés au client : chaque requête
+        // sortante porte alors le `traceparent` de la trace active (no-op par défaut ;
+        // actif dès que le pont OTel est branché). SEC-02 SSRF reste en amont.
+        // Les délais de transfert (NET-02) viennent de `waffle.http_client.resilience.*` :
+        // jamais infinis, bornés par le contrat TimeoutPolicy.
+        return new Client(
+            $http->responseFactory,
+            $http->streamFactory,
+            new SsrfGuard(allowedHosts: $ssrfAllowedHosts),
+            $http->tracer,
+            $http->propagator,
+        )->withTimeouts(HttpClientFactory::timeouts($config));
+    }
 
-        // 3-ter. Cache PSR-16 (RFC-013), pool de connexions + migration runner (RFC-022).
-        //     Construits avant le pont : le magasin de défis WebAuthn vit dans le cache
-        //     partagé. Ils ne dépendent que de la configuration et du traceur de connexions.
-        $connectionPool = self::buildConnectionPool($config, $connectionTracker);
-        $rawCache = self::registerDataServices($container, $root, $config, $connectionPool, $connectionTracker);
+    /**
+     * Le SecurityContext enregistré par le pont d'authentification.
+     *
+     * @throws RuntimeException Le pont ne l'a pas enregistré.
+     */
+    private static function securityContext(Container $container): SecurityContextInterface
+    {
+        $securityContext = $container->get(SecurityContextInterface::class);
+        if (!$securityContext instanceof SecurityContextInterface) {
+            throw new RuntimeException('Le contexte de sécurité manque au conteneur.');
+        }
 
-        $authBridge = self::wireUniversalAuthBridge($container, $config, $authSecret, $rawCache);
+        return $securityContext;
+    }
 
-        // 3. Instanciation de Security (paquet waffle-commons/security).
-        $security = new Security($config);
-
-        // 4. Décoration du container par le SecureContainer. Le SecurityContext
-        // (alimenté par le pont d'authentification ci-dessus) est injecté pour que
-        // les voters #[Voter] reçoivent l'identité authentifiée (AUTHZ-01).
+    /**
+     * 4. Décoration du container par le SecureContainer. Le SecurityContext
+     * (alimenté par le pont d'authentification) est injecté pour que les voters
+     * #[Voter] reçoivent l'identité authentifiée (AUTHZ-01).
+     */
+    private static function secureContainer(
+        Container $container,
+        Security $security,
+        SecurityContextInterface $securityContext,
+    ): SecureContainer {
         // SEC-05 : le SecureContainer accepte un SubjectResolverInterface optionnel
         // (résolution paresseuse, conditionnée aux voters, fail-closed). Le squelette
         // ne câble AUCUN résolveur par défaut : vos voters reçoivent la requête
@@ -245,102 +399,65 @@ final class AppKernelFactory
         // hydrate une entité métier (voir l'exemple commenté ci-dessous et
         // `App\Security\RouteParamSubjectResolver`).
         //     subjectResolver: new \App\Security\RouteParamSubjectResolver(),
-        /** @var SecurityContextInterface $securityContext */
-        $securityContext = $container->get(SecurityContextInterface::class);
-        $secureContainer = new SecureContainer($container, $security, $securityContext);
+        return new SecureContainer($container, $security, $securityContext);
+    }
 
-        // 4-bis. Propagation sortante (RFC-021 §4.7) : le client PSR-18 est décoré —
-        // toute requête vers un hôte de `waffle.auth.assert_hosts` porte l'assertion
-        // signée quand une identité est active. La variante « settling » garde un lot
-        // concurrent sous les décorateurs de résilience (RFC-024 §3.3).
-        $authenticatedClient = self::buildAuthenticatedClient($config, $securityContext, $authSecret, $httpClient);
-
-        // 5. Instanciation des middlewares du pipeline.
+    /**
+     * 5. La pile de middlewares, avec la gestion d'erreurs à l'extérieur.
+     */
+    private static function newStack(HttpKit $http, bool $debug): MiddlewareStack
+    {
         $stack = new MiddlewareStack();
 
         // On crée le renderer et le middleware d'erreur.
         // Il doit être PREPEND-é pour capter les erreurs de tous les middlewares
         // suivants (Routing, Security, Dispatcher).
-        $errorRenderer = new JsonErrorRenderer($responseFactory, $debug);
-        $errorLogger = new StreamLogger();
-        $errorHandler = new ErrorHandlerMiddleware(renderer: $errorRenderer, logger: $errorLogger);
+        $errorRenderer = new JsonErrorRenderer($http->responseFactory, $debug);
+        $errorHandler = new ErrorHandlerMiddleware(renderer: $errorRenderer, logger: new StreamLogger());
 
         $stack->prepend(middleware: $errorHandler);
         // [DXP-01] En-têtes du profileur, en debug seulement, devant le gestionnaire d'erreurs.
-        ProfilerFactory::register($stack, $tracer, $debug);
+        ProfilerFactory::register($stack, $http->tracer, $debug);
         // En-têtes sécurisés, le plus à l'extérieur : les réponses que bâtit le
         // gestionnaire d'erreurs (400 d'hôte, 401, 404, 429, 500…) les portent aussi.
         $stack->prepend(middleware: new SecureHeadersMiddleware());
 
-        // 5t. Télémétrie (AXE 5 / OBS-02) — endpoint /waffle-metrics + métriques de
-        //     requête. Compteurs en mémoire partagée APCu (jamais sur le tas worker) ;
-        //     repli no-op (NullMetricsRegistry) sans APCu. Placé tôt : /waffle-metrics
-        //     court-circuite avant le pipeline applicatif et applique sa propre sécurité
-        //     fail-closed, réglée par `waffle.telemetry.metrics.*` (S-A01-08) : le jeton
-        //     porteur ou une adresse de la liste, rien par défaut (MetricsFactory). Le
-        //     TracingMiddleware ouvre le span serveur racine (extraction du `traceparent`
-        //     entrant) et compte requêtes + durées (no-op tant que le tracer est le NullTracer).
-        $metricStore = MetricsFactory::store();
-        $metricsRegistry = MetricsFactory::registry($metricStore);
-        $container->set(MetricsRegistryInterface::class, $metricsRegistry);
+        return $stack;
+    }
 
-        // 5u. Le cache PSR-16 et le pool (construits à l'étape 3-ter) servent les
-        //     sondes de disponibilité (5w) et le routeur.
-
-        // 5v. AXE 5 / OBS-02 : décorateur cache-hit-ratio — enveloppe le cache partagé
-        //     pour alimenter `waffle_cache_hits_total` / `_misses_total` dans le registre
-        //     APCu (jamais sur le tas worker), exposés via /waffle-metrics. Réenregistré
-        //     dans le conteneur : Router et tout consommateur reçoivent la version mesurée.
-        $cache = new MeteredCache($rawCache, $metricsRegistry);
-        $container->set(CacheInterface::class, $cache);
-
-        $assembly = new KernelAssembly(
-            new KernelSettings($env, $debug, $root, $config, $trustedHosts),
-            $container,
-            new HttpKit($responseFactory, $streamFactory, $tracer, $tracePropagator),
-            $securityContext,
-            $metricsRegistry,
-        );
-        self::mountObservability($assembly, $stack, $connectionPool, $rawCache, $metricStore);
-        self::mountEdge($assembly, $stack, $authBridge);
-
-        // 5b. Mise en place du dispatcher d'événements.
+    /**
+     * 5b. Le fournisseur de listeners et l'auto-découverte du dossier EventListener,
+     * résolu sous la racine de l'application comme controllers et services : un
+     * chemin relatif laissé tel quel dépendrait du répertoire courant du worker.
+     */
+    private static function discoverListeners(KernelSettings $settings): ListenerProvider
+    {
         $listenerProvider = new ListenerProvider();
-        $eventDispatcher = new EventDispatcher($listenerProvider);
-
-        // Auto-découverte des listeners dans le dossier EventListener, résolu sous la
-        // racine de l'application comme controllers et services : un chemin relatif
-        // laissé tel quel dépendrait du répertoire courant du worker.
-        $eventListenersPath = $config->getString('waffle.paths.event_listeners');
+        $eventListenersPath = $settings->config->getString('waffle.paths.event_listeners');
         if (is_string($eventListenersPath)) {
-            EventListenerDiscovery::discover($listenerProvider, $root . DIRECTORY_SEPARATOR . $eventListenersPath);
+            EventListenerDiscovery::discover(
+                $listenerProvider,
+                $settings->root . DIRECTORY_SEPARATOR . $eventListenersPath,
+            );
         }
 
-        // 6. Logger du kernel. Le kernel lui-même est construit plus bas (étape 9),
-        //    une fois tous ses collaborateurs prêts — injection par constructeur (ARCH-03).
-        $kernelLogger = new StreamLogger(channel: LogChannel::CORE);
+        return $listenerProvider;
+    }
 
-        // 6-net. Résilience sortante (NET-02/03, RFC-024 §3.3) : les clients sortants
-        //     enregistrés sont RetryingClient(CircuitBreakerClient(…)) — reprises bornées
-        //     des méthodes idempotentes, disjoncteur par origine dont l'état vit dans
-        //     Redis. Ses transitions partent en événements PSR-14 (CircuitStateChanged)
-        //     et en métriques (/waffle-metrics) : il lui faut le dispatcher et le
-        //     registre, d'où sa place ici. Les identifiants restent sous les reprises,
-        //     réappliqués à chaque tentative.
-        HttpClientFactory::register(
-            $container,
-            $config,
-            $httpClient,
-            $authenticatedClient,
-            new CircuitObservers($eventDispatcher, $metricsRegistry, $kernelLogger),
-        );
-
-        // 6-reactive (REACTIVE-01) + 6-async (ASYNC-01) : services et flushs
-        // finish-request des axes temps réel et déferralisation, enregistrés AVANT
-        // le diagnostic de connexions pour que les flushs sensibles à la latence
-        // s'exécutent en premier. Les deux services sont les SEULS porteurs d'état
-        // à portée requête de ces axes : enregistrés dans le conteneur, ils sont
-        // vidés par Container::reset() à chaque boucle worker (ResettableInterface).
+    /**
+     * 6-reactive (REACTIVE-01) + 6-async (ASYNC-01) : services et flushs
+     * finish-request des axes temps réel et déferralisation, enregistrés AVANT le
+     * diagnostic de connexions pour que les flushs sensibles à la latence
+     * s'exécutent en premier. Les deux services sont les SEULS porteurs d'état à
+     * portée requête de ces axes : enregistrés dans le conteneur, ils sont vidés
+     * par Container::reset() à chaque boucle worker (ResettableInterface).
+     */
+    private static function registerFinishRequestListeners(
+        Container $container,
+        ListenerProvider $listenerProvider,
+        LoggerInterface $kernelLogger,
+        ?ConnectionTracker $connectionTracker,
+    ): void {
         self::registerReactiveServices($container, $listenerProvider, $kernelLogger);
 
         // DIAG-03 (dev) : alerte de fin de requête sur les connexions non libérées.
@@ -353,34 +470,6 @@ final class AppKernelFactory
                 new OrphanedConnectionListener($connectionTracker, $kernelLogger),
             );
         }
-
-        // 6a. Câblage découplé du trio terminal (Beta 2 — Phase 4).
-        // La factory ne construit plus les services à la main : elle déclare des
-        // définitions dans le Container, et AbstractKernel::handle() les résout
-        // à la volée via le standard PSR-11 (Container::build() invoque chaque
-        // Closure avec lui-même en argument, cf. container/src/Container.php).
-        // Le dispatcher d'événements est capturé dans la closure pour rester
-        // injecté sans dépendre d'un slot supplémentaire dans le conteneur.
-        self::registerTerminalHandlers($container, $eventDispatcher);
-
-        // 8. Le routeur et l'application derrière lui (mountApplication()).
-        self::mountApplication($assembly, $stack, $secureContainer, $cache, $connectionPool);
-
-        // 9. Construction du Kernel par injection de constructeur (ARCH-03) : tous les
-        //    collaborateurs requis sont prêts (config, conteneur sécurisé, sécurité,
-        //    pile de middlewares, dispatcher) — plus de setters ni d'objet à moitié construit.
-        $kernel = new Kernel(
-            config: $config,
-            container: $secureContainer,
-            security: $security,
-            middlewareStack: $stack,
-            logger: $kernelLogger,
-        );
-        // L'event dispatcher est le SEUL collaborateur optionnel (les hooks de cycle
-        // de vie sont inertes sans lui) — câblé via le setter dédié au boot (ARCH-03).
-        $kernel->setEventDispatcher($eventDispatcher);
-
-        return $kernel;
     }
 
     /**
