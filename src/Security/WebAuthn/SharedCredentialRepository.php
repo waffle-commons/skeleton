@@ -84,7 +84,7 @@ final readonly class SharedCredentialRepository implements
     public function save(RegisteredCredentialInterface $credential): void
     {
         if (!$this->store->putIfAbsent(self::credentialKey($credential->credentialId()), self::encode($credential))) {
-            throw new InvalidWebAuthnRegistrationException('This WebAuthn credential is already registered.');
+            throw new InvalidWebAuthnRegistrationException('Cet identifiant WebAuthn est déjà enregistré.');
         }
 
         $this->index($credential->userHandle(), $credential->credentialId());
@@ -146,7 +146,9 @@ final readonly class SharedCredentialRepository implements
             }
         }
 
-        throw new InvalidWebAuthnRegistrationException('The WebAuthn credential index kept changing; try again.');
+        throw new InvalidWebAuthnRegistrationException(
+            'L\'index des identifiants WebAuthn a changé sans cesse ; réessayez.',
+        );
     }
 
     private static function credentialKey(string $credentialId): string

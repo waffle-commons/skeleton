@@ -101,7 +101,7 @@ final readonly class RedisSharedStore implements SharedStoreInterface
     {
         $client = $lease->client();
         if (!$client instanceof Redis) {
-            throw new DatabaseException('The WebAuthn store needs a phpredis client.');
+            throw new DatabaseException('Le magasin WebAuthn exige un client phpredis.');
         }
 
         return $client;

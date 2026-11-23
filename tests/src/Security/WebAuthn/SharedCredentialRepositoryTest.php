@@ -75,6 +75,7 @@ final class SharedCredentialRepositoryTest extends AbstractTestCase
         $repository->save(new RegisteredCredential('id-1', 'k1', 'user-a', 0));
 
         $this->expectException(InvalidWebAuthnRegistrationException::class);
+        $this->expectExceptionMessage('Cet identifiant WebAuthn est déjà enregistré.');
 
         $repository->save(new RegisteredCredential('id-1', 'k2', 'user-b', 0));
     }
@@ -130,7 +131,7 @@ final class SharedCredentialRepositoryTest extends AbstractTestCase
         $store->method('compareAndSwap')->willReturn(false);
 
         $this->expectException(InvalidWebAuthnRegistrationException::class);
-        $this->expectExceptionMessageMatches('/kept changing/');
+        $this->expectExceptionMessageMatches('/a changé sans cesse/');
 
         new SharedCredentialRepository($store)->save(new RegisteredCredential('id-1', 'k1', 'user-a', 0));
     }

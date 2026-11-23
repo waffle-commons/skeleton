@@ -37,6 +37,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - S-A10-07 (MEDIUM, skeleton), follow-up.
 
 ### Fixed
+- The shared WebAuthn store and credential repository raise their exception messages in French, like the rest of the skeleton.
 - M-app-04: `AppKernelFactory::create()` is split into mount steps (`loadConfig()`, `trustedHosts()`, `mountObservability()`, `mountEdge()`, `mountApplication()`) that share one `KernelAssembly` parameter object (`KernelSettings`, `HttpKit`); its public signature and the stack order are unchanged. A second pass moves the container, PSR-17 kit, settings, HTTP client, secure container, stack and listener steps into their own methods, so `mago lint --only halstead` no longer flags `create()`.
 - M-app-06: the demo token endpoint encodes its JWS segments with `auth`'s `Base64Url::encode()` instead of a local closure.
 - M-app-09: `OrderStatus` keeps the `$status` docblock on its property, and `HelloInput` says why it throws the core `ValidationException` (it carries the field) where `RegistrationInput` throws utils' through `Assert`.
