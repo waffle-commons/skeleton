@@ -142,6 +142,9 @@ final class AppKernelFactory
         // une seule fois : il sert aussi à la propagation sortante (étape 4-bis). Il ne signe
         // rien lui-même : chaque usage reçoit sa clé dérivée (S-A04-03, SecretFactory::authKeys()).
         $authKeys = SecretFactory::authKeys($config, $env, self::securityLogger());
+        // Le même jeu de clés sert au contrôleur de démonstration, par injection : résolu
+        // une fois au démarrage, jamais tiré à nouveau à chaque requête (S-A04-03).
+        $container->set(AuthKeys::class, $authKeys);
 
         // 3-ter. Cache PSR-16 (RFC-013), pool de connexions + migration runner (RFC-022).
         //     Construits avant le pont : le magasin de défis WebAuthn vit dans le cache

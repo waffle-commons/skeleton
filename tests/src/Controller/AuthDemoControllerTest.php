@@ -5,13 +5,18 @@ declare(strict_types=1);
 namespace AppTests\Controller;
 
 use App\Controller\AuthDemoController;
+use App\Factory\AppKernelFactory;
+use App\Factory\AuthKeys;
 use AppTests\AbstractTestCase;
 use PHPUnit\Framework\Attributes\Test;
+use Psr\Http\Message\ResponseInterface;
 use Waffle\Commons\Auth\Exception\AuthenticationException;
 use Waffle\Commons\Auth\Identity\UserIdentity;
+use Waffle\Commons\Contracts\Auth\AuthenticationBridgeInterface;
 use Waffle\Commons\Contracts\Auth\Constant as AuthConstant;
 use Waffle\Commons\Contracts\Config\ConfigInterface;
 use Waffle\Commons\Contracts\Constant\Constant;
+use Waffle\Commons\Contracts\Handler\ArgumentResolverInterface;
 use Waffle\Commons\Contracts\Routing\Exception\RouteNotFoundException;
 use Waffle\Commons\Http\Factory\ResponseFactory;
 use Waffle\Commons\Http\Factory\ServerRequestFactory;
@@ -25,6 +30,14 @@ use Waffle\Commons\Http\Factory\ServerRequestFactory;
  */
 final class AuthDemoControllerTest extends AbstractTestCase
 {
+    #[\Override]
+    protected function tearDown(): void
+    {
+        putenv('WAFFLE_AUTH_SECRET');
+
+        parent::tearDown();
+    }
+
     private function controller(): AuthDemoController
     {
         $controller = new AuthDemoController();
@@ -84,7 +97,68 @@ final class AuthDemoControllerTest extends AbstractTestCase
 
         $this->expectException(RouteNotFoundException::class);
 
-        $this->controller()->demoToken($config);
+        $this->controller()->demoToken($config, self::keys(bin2hex(random_bytes(32))));
+    }
+
+    /**
+     * S-A04-03 : en dev sans WAFFLE_AUTH_SECRET, la clé est tirée au hasard une fois, au
+     * démarrage du kernel. Le contrôleur reçoit ces clés-là par injection : deux requêtes
+     * signent avec la même clé, et le jeton passe le vérificateur du kernel. Avant, chaque
+     * requête tirait sa propre racine, et le jeton de démonstration n'était jamais valable.
+     */
+    #[Test]
+    public function in_dev_without_a_secret_the_demo_token_validates_against_the_kernel(): void
+    {
+        putenv('WAFFLE_AUTH_SECRET');
+        $kernel = AppKernelFactory::create(env: Constant::ENV_DEV, debug: true);
+        $keys = $kernel->container->get(AuthKeys::class);
+        self::assertInstanceOf(AuthKeys::class, $keys);
+
+        $resolver = $kernel->container->get(ArgumentResolverInterface::class);
+        self::assertInstanceOf(ArgumentResolverInterface::class, $resolver);
+        $request = new ServerRequestFactory()->createServerRequest('POST', 'https://localhost/auth/demo-token');
+        self::assertContains($keys, $resolver->resolve($this->controller(), 'demoToken', $request, []));
+
+        $bridge = $kernel->container->get(AuthenticationBridgeInterface::class);
+        self::assertInstanceOf(AuthenticationBridgeInterface::class, $bridge);
+        $config = $this->config([
+            'waffle.env' => Constant::ENV_DEV,
+            'waffle.auth.jwt.issuer' => 'https://waffle-dev.local',
+            'waffle.auth.jwt.audience' => 'waffle-skeleton',
+        ]);
+
+        foreach ([1, 2] as $round) {
+            $token = self::token($this->controller()->demoToken($config, $keys));
+            $identity = $bridge->authenticate(
+                new ServerRequestFactory()
+                    ->createServerRequest('GET', 'https://localhost/api/me')
+                    ->withHeader('Authorization', 'Bearer ' . $token),
+            );
+
+            self::assertSame('demo-user', $identity?->subject, 'requête ' . $round);
+        }
+    }
+
+    private static function token(ResponseInterface $response): string
+    {
+        /** @var array{token: string} $payload */
+        $payload = json_decode((string) $response->getBody(), associative: true, flags: JSON_THROW_ON_ERROR);
+
+        return $payload['token'];
+    }
+
+    /**
+     * Les clés du pont que SecretFactory dérive de `$root`.
+     *
+     * @param non-empty-string $root
+     */
+    private static function keys(#[\SensitiveParameter] string $root): AuthKeys
+    {
+        return new AuthKeys(
+            assertion: hash_hkdf('sha256', $root, 32, 'waffle-commons/auth/assertion/v1'),
+            jwt: hash_hkdf('sha256', $root, 32, 'waffle-commons/auth/jwt-hs256/v1'),
+            oauthTransaction: hash_hkdf('sha256', $root, 32, 'waffle-commons/auth/oauth-transaction/v1'),
+        );
     }
 
     #[Test]
@@ -98,10 +172,9 @@ final class AuthDemoControllerTest extends AbstractTestCase
         $signingKey = hash_hkdf('sha256', $bridgeSecret, 32, 'waffle-commons/auth/jwt-hs256/v1');
         $response = $this->controller()->demoToken($this->config([
             'waffle.env' => Constant::ENV_DEV,
-            'waffle.auth.secret' => $bridgeSecret,
             'waffle.auth.jwt.issuer' => 'https://waffle-dev.local',
             'waffle.auth.jwt.audience' => 'waffle-skeleton',
-        ]));
+        ]), self::keys($bridgeSecret));
 
         self::assertSame(200, $response->getStatusCode());
 
