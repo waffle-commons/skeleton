@@ -16,11 +16,13 @@ final class Setup
 {
     /**
      * Secrets remplacés à la création du `.env` : la valeur de `.env.example` est
-     * publique. En production, APP_SECRET et WAFFLE_AUTH_SECRET doivent porter 256
-     * bits aléatoires (App\Factory\SecretFactory::isStrong() : 64 caractères
-     * hexadécimaux ou 43 caractères base64, 10 distincts au moins, sans séquence
-     * répétée ni « ChangeMe »), sinon elle refuse de démarrer ; le secret tiré ici
-     * (32 octets aléatoires, 64 caractères hexadécimaux) y satisfait. En développement,
+     * publique. En production, APP_SECRET et WAFFLE_AUTH_SECRET doivent passer
+     * App\Factory\SecretFactory::isStrong() : au moins 64 caractères hexadécimaux ou
+     * 43 caractères base64, 10 distincts au moins, sans séquence répétée ni
+     * « ChangeMe », sinon elle refuse de démarrer. Cette règle juge la forme, pas le
+     * hasard : une phrase de passe choisie peut la passer. Le secret tiré ici
+     * (32 octets aléatoires, 64 caractères hexadécimaux) y satisfait et porte, lui,
+     * 256 bits aléatoires. En développement,
      * sous 32 octets, chaque worker tire un secret différent, si bien qu'un jeton émis
      * par l'un échoue sur l'autre. La
      * clé CSRF dérive d'APP_SECRET : WAFFLE_CSRF_SECRET reste vide. DB_PASSWORD et
@@ -126,8 +128,8 @@ final class Setup
 
     /**
      * Remplace chaque secret resté à sa valeur publique par 32 octets aléatoires
-     * (64 caractères hexadécimaux, 256 bits : la règle de la production). Seule la ligne entière `CLÉ=<marqueur>`
-     * est visée : un secret déjà personnalisé est conservé.
+     * (64 caractères hexadécimaux, au-dessus de la règle de la production). Seule la
+     * ligne entière `CLÉ=<marqueur>` est visée : un secret déjà personnalisé est conservé.
      */
     private static function generateSecrets(string $rootDir): void
     {

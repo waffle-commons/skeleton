@@ -370,6 +370,32 @@ final class SecretFactoryTest extends AbstractTestCase
         yield 'peu de caractères distincts' => [strtr(bin2hex(random_bytes(32)), 'abcdef89', '01234567')];
     }
 
+    /**
+     * S-A04-07 : la règle est une heuristique de forme, pas une mesure d'entropie.
+     * Le message de refus dit ce qui est vérifié, sans promettre de bits aléatoires.
+     */
+    #[Test]
+    public function the_refusal_states_the_enforced_shape_not_an_entropy(): void
+    {
+        try {
+            SecretFactory::auth($this->config(['waffle.auth.secret' => str_repeat('a', 64)]), Constant::ENV_PROD);
+            self::fail('Secret faible accepté.');
+        } catch (RuntimeException $e) {
+            self::assertStringContainsString(
+                'au moins 64 caractères hexadécimaux ou 43 caractères base64',
+                $e->getMessage(),
+            );
+            self::assertStringNotContainsString('bits', $e->getMessage());
+        }
+    }
+
+    /** S-A04-07 : une phrase de passe choisie peut passer la règle ; c'est pourquoi Setup tire le secret. */
+    #[Test]
+    public function a_chosen_passphrase_can_still_pass(): void
+    {
+        self::assertTrue(SecretFactory::isStrong('Correct-Horse-Battery-Staple-Mon-Chat-Est-Gris-2026'));
+    }
+
     #[Test]
     #[DataProvider('weakSecrets')]
     public function production_refuses_a_weak_auth_secret(string $weak): void

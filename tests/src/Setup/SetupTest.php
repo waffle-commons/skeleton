@@ -46,7 +46,7 @@ final class SetupTest extends AbstractTestCase
             self::assertMatchesRegularExpression('/^[0-9a-f]{64}$/', $env[$key] ?? '', $key);
         }
 
-        // S-A04-07 : les secrets tirés passent la règle d'entropie de la production.
+        // S-A04-07 : les secrets tirés passent la règle de forme de la production.
         self::assertTrue(SecretFactory::isStrong($env['APP_SECRET'] ?? ''));
         self::assertTrue(SecretFactory::isStrong($env['WAFFLE_AUTH_SECRET'] ?? ''));
 

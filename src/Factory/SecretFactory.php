@@ -40,10 +40,11 @@ final class SecretFactory
     public const string PLACEHOLDER = 'ChangeMeInProduction-placeholder-32B';
 
     /**
-     * S-A04-07 : l'entropie qu'un secret de production doit porter, en bits (HS256 et
-     * HMAC-SHA256 attendent une clé de 256 bits). Un caractère hexadécimal en porte 4,
-     * tout autre caractère (base64, base64url) est compté pour 6 : 64 caractères
-     * hexadécimaux ou 43 caractères base64.
+     * S-A04-07 : le seuil de longueur d'un secret de production, exprimé en bits
+     * nominaux (HS256 et HMAC-SHA256 attendent une clé de 256 bits) : un caractère
+     * hexadécimal compte pour 4, tout autre caractère (base64, base64url) pour 6, soit
+     * au moins 64 caractères hexadécimaux ou 43 caractères base64. Ce n'est pas une
+     * mesure d'entropie : la longueur est jugée par l'alphabet, jamais le hasard.
      */
     public const int MIN_SECRET_BITS = 256;
 
@@ -146,12 +147,14 @@ final class SecretFactory
     }
 
     /**
-     * S-A04-07 : vrai quand le secret porte au moins {@see self::MIN_SECRET_BITS} bits
-     * selon son alphabet (4 par caractère hexadécimal, 6 sinon), compte au moins
+     * S-A04-07 : une heuristique de forme, pas une mesure d'entropie. Vrai quand le
+     * secret compte au moins 64 caractères hexadécimaux ou 43 caractères base64
+     * ({@see self::MIN_SECRET_BITS} bits nominaux selon l'alphabet), au moins
      * {@see self::MIN_DISTINCT_CHARACTERS} caractères distincts, ne répète aucune
      * séquence de 8 caractères et ne contient pas « ChangeMe ». `openssl rand -hex 32`
      * et `openssl rand -base64 32` y satisfont ; 32 fois le même caractère, une valeur
-     * d'exemple répétée ou 32 caractères hexadécimaux (128 bits) non.
+     * d'exemple répétée ou 32 caractères hexadécimaux non. Une phrase de passe choisie
+     * assez longue peut aussi passer : c'est pourquoi Setup tire le secret au hasard.
      */
     public static function isStrong(#[\SensitiveParameter] string $secret): bool
     {
@@ -187,11 +190,10 @@ final class SecretFactory
 
         if (!self::isStrong($value)) {
             throw new RuntimeException(sprintf(
-                '%s est trop faible pour la production : il faut %d bits aléatoires, soit 64 caractères '
-                . 'hexadécimaux ou 43 caractères base64, dont %d distincts, sans séquence répétée ni '
-                . 'valeur d\'exemple (« ChangeMe »). Générez-le : openssl rand -hex 32.',
+                '%s est trop faible pour la production : il faut au moins 64 caractères hexadécimaux '
+                . 'ou 43 caractères base64, dont %d distincts, sans séquence répétée ni valeur '
+                . 'd\'exemple (« ChangeMe »). Générez-le au hasard : openssl rand -hex 32.',
                 $envKey,
-                self::MIN_SECRET_BITS,
                 self::MIN_DISTINCT_CHARACTERS,
             ));
         }
