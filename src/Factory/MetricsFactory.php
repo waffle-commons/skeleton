@@ -4,12 +4,17 @@ declare(strict_types=1);
 
 namespace App\Factory;
 
+use App\Exception\WeakSecretException;
 use Psr\Http\Message\ResponseFactoryInterface;
 use Psr\Http\Message\StreamFactoryInterface;
+use Psr\Log\LoggerInterface;
 use Waffle\Commons\Contracts\Config\ConfigInterface;
+use Waffle\Commons\Contracts\Constant\Constant;
 use Waffle\Commons\Contracts\Telemetry\Metrics\MetricsCollectorInterface;
 use Waffle\Commons\Contracts\Telemetry\Metrics\MetricsRegistryInterface;
 use Waffle\Commons\Contracts\Telemetry\Metrics\NullMetricsRegistry;
+use Waffle\Commons\Log\Channel\LogChannel;
+use Waffle\Commons\Log\StreamLogger;
 use Waffle\Commons\Pipeline\Health\ReadinessProbe;
 use Waffle\Commons\Pipeline\Middleware\ProbeMiddleware;
 use Waffle\Commons\Telemetry\Collector\GcCollector;
@@ -19,6 +24,7 @@ use Waffle\Commons\Telemetry\Exporter\PrometheusExporter;
 use Waffle\Commons\Telemetry\Metric\ApcuMetricStore;
 use Waffle\Commons\Telemetry\Metric\MetricsRegistry;
 use Waffle\Commons\Telemetry\Middleware\MetricsMiddleware;
+use Waffle\Commons\Utils\Security\KeyMaterial;
 
 /**
  * Télémétrie de l'application (AXE 5 / OBS-02), hors de l'AppKernelFactory pour
@@ -27,7 +33,7 @@ use Waffle\Commons\Telemetry\Middleware\MetricsMiddleware;
  * Compteurs en mémoire partagée APCu (jamais sur le tas worker), repli no-op sans
  * APCu. L'accès à `/waffle-metrics` et au rapport détaillé de `/readyz` suit une
  * seule règle, lue dans `waffle.telemetry.metrics.*` (S-A01-08) : le jeton porteur
- * `token` (32 octets ou plus, sinon le démarrage est refusé) ou une adresse TCP de
+ * `token` (METRICS_TOKEN, sous la règle unique des secrets, {@see self::token()}) ou une adresse TCP de
  * `allowed_ips`. Rien par défaut : sans l'un ni l'autre, personne, boucle locale
  * comprise. Derrière un proxy qui n'ajoute aucun en-tête de transfert, chaque client
  * paraît venir du proxy : configurez alors le jeton et laissez la liste vide.
@@ -35,6 +41,9 @@ use Waffle\Commons\Telemetry\Middleware\MetricsMiddleware;
 final class MetricsFactory
 {
     private const string KEY = 'waffle.telemetry.metrics.';
+
+    /** La variable d'environnement que `token` interpole (config/app.yaml). */
+    public const string TOKEN_ENV_KEY = 'METRICS_TOKEN';
 
     /** Le magasin APCu, ou null sans APCu. */
     public static function store(): ?ApcuMetricStore
@@ -68,12 +77,44 @@ final class MetricsFactory
         return $collectors;
     }
 
-    /** Le jeton porteur de `token` ; vide vaut absent. */
-    public static function token(ConfigInterface $config): ?string
+    /**
+     * Le jeton porteur de `token` ; vide vaut absent. S-A04-07 : il suit la règle unique
+     * des secrets (KeyMaterial d'utils, que pipeline et telemetry appliquent aussi). En
+     * production, un jeton qu'elle refuse arrête le démarrage, en français, sans la
+     * valeur ; hors production, il est ignoré (aucun accès par jeton) et `$logger` le
+     * signale, le journal de sécurité à défaut.
+     *
+     * `$env` vaut, à défaut, `waffle.env`, puis la production (fail-closed).
+     *
+     * @throws WeakSecretException En production, un jeton que la règle refuse.
+     */
+    public static function token(ConfigInterface $config, ?string $env = null, ?LoggerInterface $logger = null): ?string
     {
         $token = $config->getString(self::KEY . 'token') ?? '';
+        if ($token === '') {
+            return null;
+        }
 
-        return $token !== '' ? $token : null;
+        if (KeyMaterial::isStrong($token)) {
+            return $token;
+        }
+
+        if (SecretFactory::isProduction($env ?? $config->getString('waffle.env') ?? Constant::ENV_PROD)) {
+            throw WeakSecretException::forVariable(self::TOKEN_ENV_KEY);
+        }
+
+        ($logger ?? new StreamLogger(channel: LogChannel::SECURITY))->warning(sprintf(
+            '%s est ignoré hors production : la règle des secrets le refuse (moins de %d octets de '
+            . 'matière de clé une fois l\'hexadécimal ou le base64 décodé, moins de %d octets distincts, '
+            . 'séquence de %d octets répétée ou « changeme ») ; aucun accès par jeton à /waffle-metrics '
+            . 'ni au rapport de /readyz. Générez-en un : openssl rand -hex 32.',
+            self::TOKEN_ENV_KEY,
+            KeyMaterial::MIN_BYTES,
+            KeyMaterial::MIN_DISTINCT_BYTES,
+            KeyMaterial::REPEAT_WINDOW,
+        ));
+
+        return null;
     }
 
     /**

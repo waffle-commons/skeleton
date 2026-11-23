@@ -25,7 +25,8 @@ waffle:
     # côté Caddy, à SIGTERM (docker/frankenphp/Caddyfile).
     drain_marker: '/tmp/waffle-draining'
   # Accès à /waffle-metrics et au rapport détaillé de /readyz (S-A01-08) : le jeton
-  # porteur `token` (METRICS_TOKEN, 32 octets ou plus, sinon le démarrage est refusé)
+  # porteur `token` (METRICS_TOKEN, sous la règle des secrets : `openssl rand -hex 32` ;
+  # en production, un jeton faible refuse le démarrage, en dev et test il est ignoré)
   # ou une adresse TCP exacte de `allowed_ips`. Rien par défaut : sans l'un ni l'autre,
   # l'endpoint répond 404 à tous, boucle locale comprise. Une requête qui porte un
   # en-tête de transfert (X-Forwarded-For…) n'est jamais admise par son adresse.
