@@ -6,10 +6,18 @@ namespace AppTests\Http;
 
 use App\Controller\WebAuthnController;
 use App\Factory\AppKernelFactory;
+use App\Factory\WebAuthnFactory;
+use App\Security\WebAuthn\CacheSharedStore;
+use App\Security\WebAuthn\SharedCredentialRepository;
+use App\Security\WebAuthn\SharedRegistrationStore;
 use AppTests\AbstractTestCase;
+use AppTests\Fixture\ArrayConfig;
+use AppTests\Fixture\RecordingRegistrationStore;
 use PHPUnit\Framework\Attributes\Test;
 use Psr\Http\Message\ResponseInterface;
 use Waffle\Commons\Auth\WebAuthn\WebAuthnAuthenticator;
+use Waffle\Commons\Auth\WebAuthn\WebAuthnCeremony;
+use Waffle\Commons\Cache\Adapter\ArrayCache;
 use Waffle\Commons\Contracts\Core\KernelInterface;
 use Waffle\Commons\Http\Factory\ServerRequestFactory;
 use Waffle\Commons\Http\Factory\StreamFactory;
@@ -42,8 +50,7 @@ final class WebAuthnRoutesTest extends AbstractTestCase
     #[Test]
     public function register_finish_reaches_the_controller_after_register_start(): void
     {
-        $kernel = AppKernelFactory::create(env: self::ENV);
-        $kernel->boot()->configure();
+        [$kernel, $spy] = self::kernelWithRecordedRegistrations();
 
         $started = self::post($kernel, '/webauthn/register-start', [], '');
         self::assertSame(200, $started->getStatusCode());
@@ -51,7 +58,9 @@ final class WebAuthnRoutesTest extends AbstractTestCase
 
         // Une attestation fabriquée : la cérémonie d'enrôlement la refuse (400), ce
         // qui prouve que la requête a atteint le contrôleur au lieu d'être prise par
-        // le pont d'authentification pour une connexion (401).
+        // le pont d'authentification pour une connexion (401). Le relevé prouve que
+        // le refus vient de l'attestation : les options gardées par register-start
+        // ont été retrouvées, donc consommées.
         $finished = self::post(
             $kernel,
             '/webauthn/register-finish',
@@ -59,8 +68,37 @@ final class WebAuthnRoutesTest extends AbstractTestCase
             '{"id":"inconnu","type":"public-key"}',
         );
 
-        self::assertNotSame(401, $finished->getStatusCode());
         self::assertSame(400, $finished->getStatusCode());
+        self::assertSame([true], $spy->found);
+
+        // Rejeu : la même cérémonie est désormais inconnue, les options ne reviennent pas.
+        $replayed = self::post(
+            $kernel,
+            '/webauthn/register-finish',
+            [WebAuthnController::REGISTRATION_HEADER => $ceremonyId],
+            '{"id":"inconnu","type":"public-key"}',
+        );
+
+        self::assertSame(400, $replayed->getStatusCode());
+        self::assertSame([true, false], $spy->found);
+
+        $kernel->reset();
+    }
+
+    #[Test]
+    public function register_finish_without_register_start_is_an_unknown_ceremony(): void
+    {
+        [$kernel, $spy] = self::kernelWithRecordedRegistrations();
+
+        $finished = self::post(
+            $kernel,
+            '/webauthn/register-finish',
+            [WebAuthnController::REGISTRATION_HEADER => '0123456789abcdef0123456789abcdef'],
+            '{"id":"inconnu","type":"public-key"}',
+        );
+
+        self::assertSame(400, $finished->getStatusCode());
+        self::assertSame([false], $spy->found);
 
         $kernel->reset();
     }
@@ -82,6 +120,36 @@ final class WebAuthnRoutesTest extends AbstractTestCase
         self::assertSame(401, $response->getStatusCode());
 
         $kernel->reset();
+    }
+
+    /**
+     * Le kernel réel dont l'enrôlement garde ses options dans un magasin en mémoire,
+     * propre au test (jamais le Redis partagé), et dont la cérémonie les relit à
+     * travers un magasin espion. Les deux sont posés entre boot() et configure()
+     * ([CARRY-04]) : register-start écrit dans le magasin que register-finish lit.
+     *
+     * @return array{KernelInterface, RecordingRegistrationStore}
+     */
+    private static function kernelWithRecordedRegistrations(): array
+    {
+        $kernel = AppKernelFactory::create(env: self::ENV);
+        $kernel->boot();
+
+        $store = new CacheSharedStore(new ArrayCache());
+        $registrations = new SharedRegistrationStore($store);
+        $spy = new RecordingRegistrationStore($registrations);
+        $kernel->container->set(SharedRegistrationStore::class, $registrations);
+        $kernel->container->set(
+            WebAuthnCeremony::class,
+            new WebAuthnCeremony(
+                WebAuthnFactory::verifier(new ArrayConfig([])),
+                new SharedCredentialRepository($store),
+                $spy,
+            ),
+        );
+        $kernel->configure();
+
+        return [$kernel, $spy];
     }
 
     /**
