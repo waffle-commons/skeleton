@@ -50,6 +50,16 @@ final class SetupTest extends AbstractTestCase
     }
 
     #[Test]
+    public function the_template_placeholder_clears_the_32_byte_floor(): void
+    {
+        $env = self::envValues($this->project . '/.env.example');
+
+        foreach (['APP_SECRET', 'WAFFLE_AUTH_SECRET', 'DB_PASSWORD', 'REDIS_PASSWORD'] as $key) {
+            self::assertGreaterThanOrEqual(32, strlen($env[$key] ?? ''), $key);
+        }
+    }
+
+    #[Test]
     public function the_var_directories_are_not_world_writable(): void
     {
         Setup::install($this->project);

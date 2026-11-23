@@ -299,4 +299,63 @@ final class SecretFactoryTest extends AbstractTestCase
         self::assertTrue(SecretFactory::isProduction(Constant::ENV_STAGING));
         self::assertTrue(SecretFactory::isProduction('Dev'));
     }
+
+    /**
+     * S-A04-07 : le marqueur public de .env.example atteint les 32 octets (un projet
+     * qui le garde démarre en développement avec la même clé dans chaque worker),
+     * mais la production le refuse par sa valeur, quelle que soit la clé qui le porte.
+     *
+     * @return iterable<string, array{string}>
+     */
+    public static function secretKeys(): iterable
+    {
+        yield 'APP_SECRET' => ['waffle.secret'];
+        yield 'WAFFLE_CSRF_SECRET' => ['waffle.security.csrf.secret'];
+        yield 'WAFFLE_AUTH_SECRET' => ['waffle.auth.secret'];
+    }
+
+    #[Test]
+    #[DataProvider('secretKeys')]
+    public function production_refuses_the_public_placeholder_by_value(string $key): void
+    {
+        $valid = str_repeat('v', 32);
+        $config = $this->config([
+            'waffle.secret' => $valid,
+            'waffle.auth.secret' => $valid,
+            $key => SecretFactory::PLACEHOLDER,
+        ]);
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessageMatches('/marqueur public/');
+
+        $key === 'waffle.auth.secret'
+            ? SecretFactory::auth($config, Constant::ENV_PROD)
+            : SecretFactory::csrf($config, Constant::ENV_PROD);
+    }
+
+    #[Test]
+    public function in_development_the_placeholder_is_one_key_for_every_worker(): void
+    {
+        self::assertGreaterThanOrEqual(32, strlen(SecretFactory::PLACEHOLDER));
+        $config = $this->config([
+            'waffle.secret' => SecretFactory::PLACEHOLDER,
+            'waffle.auth.secret' => SecretFactory::PLACEHOLDER,
+        ]);
+
+        self::assertSame(SecretFactory::PLACEHOLDER, SecretFactory::auth($config, Constant::ENV_DEV));
+        self::assertSame(
+            SecretFactory::csrf($config, Constant::ENV_DEV),
+            SecretFactory::csrf($config, Constant::ENV_DEV),
+        );
+    }
+
+    /** Le marqueur de .env.example est celui que SecretFactory refuse. */
+    #[Test]
+    public function the_env_template_carries_the_refused_placeholder(): void
+    {
+        $template = (string) file_get_contents(APP_ROOT . '/.env.example');
+
+        self::assertStringContainsString('APP_SECRET=' . SecretFactory::PLACEHOLDER . "\n", $template);
+        self::assertStringContainsString('WAFFLE_AUTH_SECRET=' . SecretFactory::PLACEHOLDER . "\n", $template);
+    }
 }

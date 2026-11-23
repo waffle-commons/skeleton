@@ -31,6 +31,13 @@ use Waffle\Commons\Contracts\Security\Csrf\Constant as CsrfConstant;
  */
 final class SecretFactory
 {
+    /**
+     * Le marqueur public des secrets de `.env.example` (S-A04-07). Il atteint les 32
+     * octets : un projet qui le garde démarre en développement avec une seule clé pour
+     * tous ses workers. La production le refuse par sa valeur, quelle que soit sa clé.
+     */
+    public const string PLACEHOLDER = 'ChangeMeInProduction-placeholder-32B';
+
     /** Variable d'environnement du secret racine. */
     public const string APP_SECRET_ENV_KEY = 'APP_SECRET';
 
@@ -69,6 +76,7 @@ final class SecretFactory
     {
         $isProd = self::isProduction($env);
         $explicit = self::read($config, self::CSRF_SECRET_CONFIG_KEY, CsrfConstant::SECRET_ENV_KEY);
+        self::refusePlaceholder($explicit, CsrfConstant::SECRET_ENV_KEY, $isProd);
 
         if ($explicit !== null && strlen($explicit) >= CsrfConstant::MIN_SECRET_BYTES) {
             return $explicit;
@@ -88,6 +96,7 @@ final class SecretFactory
         }
 
         $root = self::read($config, self::APP_SECRET_CONFIG_KEY, self::APP_SECRET_ENV_KEY);
+        self::refusePlaceholder($root, self::APP_SECRET_ENV_KEY, $isProd);
 
         if ($root !== null && strlen($root) >= CsrfConstant::MIN_SECRET_BYTES) {
             return hash_hkdf('sha256', $root, CsrfConstant::MIN_SECRET_BYTES, self::CSRF_KEY_INFO);
@@ -114,6 +123,7 @@ final class SecretFactory
     public static function auth(ConfigInterface $config, string $env): string
     {
         $candidate = self::read($config, self::AUTH_SECRET_CONFIG_KEY, AuthConstant::SECRET_ENV_KEY);
+        self::refusePlaceholder($candidate, AuthConstant::SECRET_ENV_KEY, self::isProduction($env));
 
         if ($candidate !== null && strlen($candidate) >= AuthConstant::MIN_SECRET_BYTES) {
             return $candidate;
@@ -131,6 +141,22 @@ final class SecretFactory
 
         // Hors production : les assertions émises ne sont vérifiables que par ce processus.
         return random_bytes(AuthConstant::MIN_SECRET_BYTES);
+    }
+
+    /**
+     * En production, le marqueur public de `.env.example` n'est jamais un secret.
+     *
+     * @throws RuntimeException
+     */
+    private static function refusePlaceholder(#[\SensitiveParameter] ?string $value, string $envKey, bool $isProd): void
+    {
+        if ($isProd && $value !== null && hash_equals(self::PLACEHOLDER, $value)) {
+            throw new RuntimeException(sprintf(
+                '%s porte encore le marqueur public de .env.example en production : générez-le '
+                . '(openssl rand -hex 32).',
+                $envKey,
+            ));
+        }
     }
 
     /**

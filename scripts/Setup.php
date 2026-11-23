@@ -38,7 +38,11 @@ final class Setup
      */
     private const int VAR_DIRECTORY_MODE = 0o750;
 
-    private const string SECRET_PLACEHOLDER = 'ChangeMeInProduction';
+    /**
+     * Le marqueur public des secrets de `.env.example`, de 32 octets ou plus
+     * (App\Factory\SecretFactory::PLACEHOLDER, que la production refuse par sa valeur).
+     */
+    private const array SECRET_PLACEHOLDERS = ['ChangeMeInProduction-placeholder-32B'];
 
     /**
      * Bloc du .gitignore propre au dépôt du squelette (il ne versionne pas son
@@ -118,7 +122,7 @@ final class Setup
 
     /**
      * Remplace chaque secret resté à sa valeur publique par 32 octets aléatoires
-     * (64 caractères hexadécimaux). Seule la ligne entière `CLÉ=ChangeMeInProduction`
+     * (64 caractères hexadécimaux). Seule la ligne entière `CLÉ=<marqueur>`
      * est visée : un secret déjà personnalisé est conservé.
      */
     private static function generateSecrets(string $rootDir): void
@@ -134,13 +138,16 @@ final class Setup
         $values = [];
         foreach (self::SECRET_KEYS as $key) {
             $value = bin2hex(random_bytes(32));
-            $pattern = '/^' . preg_quote($key . '=' . self::SECRET_PLACEHOLDER, '/') . '$/m';
-            $updated = preg_replace($pattern, $key . '=' . $value, $content, 1);
+            foreach (self::SECRET_PLACEHOLDERS as $placeholder) {
+                $pattern = '/^' . preg_quote($key . '=' . $placeholder, '/') . '$/m';
+                $updated = preg_replace($pattern, $key . '=' . $value, $content, 1);
 
-            if ($updated !== null && $updated !== $content) {
-                $content = $updated;
-                $generated[] = $key;
-                $values[$key] = $value;
+                if ($updated !== null && $updated !== $content) {
+                    $content = $updated;
+                    $generated[] = $key;
+                    $values[$key] = $value;
+                    break;
+                }
             }
         }
 
@@ -150,10 +157,13 @@ final class Setup
             }
 
             // Le secret est hexadécimal : il entre tel quel dans l'URL du DSN.
-            $pattern = '/^(' . preg_quote($line . '=', '/') . '.*)' . preg_quote(self::SECRET_PLACEHOLDER, '/') . '/m';
-            $updated = preg_replace($pattern, '${1}' . $values[$key], $content, 1);
-            if ($updated !== null) {
-                $content = $updated;
+            foreach (self::SECRET_PLACEHOLDERS as $placeholder) {
+                $pattern = '/^(' . preg_quote($line . '=', '/') . '.*)' . preg_quote($placeholder, '/') . '/m';
+                $updated = preg_replace($pattern, '${1}' . $values[$key], $content, 1);
+                if ($updated !== null && $updated !== $content) {
+                    $content = $updated;
+                    break;
+                }
             }
         }
 
