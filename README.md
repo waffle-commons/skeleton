@@ -327,6 +327,8 @@ The skeleton comes with PHPUnit pre-configured.
 vendor/bin/phpunit
 ```
 
+During the tests, the application's JSON logs go to `var/log/test.log`, emptied at each run, not to the PHPUnit output: the negative tests no longer bury it. `phpunit.xml` sets this through `WAFFLE_LOG_STREAM`, a default it does not force, so `WAFFLE_LOG_STREAM=php://stderr vendor/bin/phpunit` shows them again. Every logger of the application comes from `App\Factory\LoggerFactory`: outside the tests it writes to standard error (what Docker and Kubernetes collect), or to the stream or file that `WAFFLE_LOG_STREAM` names in the process environment (not in `.env`).
+
 🤝 Contributing
 ---------------
 

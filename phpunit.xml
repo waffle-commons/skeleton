@@ -24,6 +24,12 @@
              injoignable fait ignorer ces tests. Ils n'écrivent que sous un préfixe
              `waffle:test:<hasard>:` qu'ils effacent ensuite. -->
         <env name="REDIS_DSN" value="redis://waffle-redis:6379"/>
+        <!-- Les journaux JSON de l'application (App\Factory\LoggerFactory) vont dans
+             var/log/test.log, pas dans la sortie de PHPUnit : les tests négatifs ne la
+             couvrent plus. Le fichier repart vide à chaque lancement (tests/bootstrap.php).
+             Défaut non forcé : `WAFFLE_LOG_STREAM=php://stderr vendor/bin/phpunit` les
+             affiche de nouveau. -->
+        <env name="WAFFLE_LOG_STREAM" value="var/log/test.log"/>
     </php>
     <testsuites>
         <testsuite name="Test Suite">

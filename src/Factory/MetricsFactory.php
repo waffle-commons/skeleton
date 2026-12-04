@@ -14,7 +14,6 @@ use Waffle\Commons\Contracts\Telemetry\Metrics\MetricsCollectorInterface;
 use Waffle\Commons\Contracts\Telemetry\Metrics\MetricsRegistryInterface;
 use Waffle\Commons\Contracts\Telemetry\Metrics\NullMetricsRegistry;
 use Waffle\Commons\Log\Channel\LogChannel;
-use Waffle\Commons\Log\StreamLogger;
 use Waffle\Commons\Pipeline\Health\ReadinessProbe;
 use Waffle\Commons\Pipeline\Middleware\ProbeMiddleware;
 use Waffle\Commons\Telemetry\Collector\GcCollector;
@@ -104,7 +103,7 @@ final class MetricsFactory
             throw WeakSecretException::forVariable(self::TOKEN_ENV_KEY);
         }
 
-        ($logger ?? new StreamLogger(channel: LogChannel::SECURITY))->warning(sprintf(
+        ($logger ?? LoggerFactory::create(LogChannel::SECURITY))->warning(sprintf(
             '%s est ignoré hors production : la règle des secrets le refuse (moins de %d octets de '
             . 'matière de clé une fois l\'hexadécimal ou le base64 décodé, moins de %d octets distincts, '
             . 'séquence de %d octets répétée ou « changeme ») ; aucun accès par jeton à /waffle-metrics '

@@ -208,7 +208,8 @@ final class AppKernelFactory
 
         // 6. Logger du kernel. Le kernel lui-même est construit plus bas (étape 9),
         //    une fois tous ses collaborateurs prêts — injection par constructeur (ARCH-03).
-        $kernelLogger = new StreamLogger(channel: LogChannel::CORE);
+        //    Chaque journal de l'application passe par LoggerFactory (WAFFLE_LOG_STREAM).
+        $kernelLogger = LoggerFactory::create(LogChannel::CORE);
 
         // 6-net. Résilience sortante (NET-02/03, RFC-024 §3.3) : les clients sortants
         //     enregistrés sont RetryingClient(CircuitBreakerClient(…)) — reprises bornées
@@ -421,7 +422,7 @@ final class AppKernelFactory
         // Il doit être PREPEND-é pour capter les erreurs de tous les middlewares
         // suivants (Routing, Security, Dispatcher).
         $errorRenderer = new JsonErrorRenderer($http->responseFactory, $debug);
-        $errorHandler = new ErrorHandlerMiddleware(renderer: $errorRenderer, logger: new StreamLogger());
+        $errorHandler = new ErrorHandlerMiddleware(renderer: $errorRenderer, logger: LoggerFactory::create());
 
         $stack->prepend(middleware: $errorHandler);
         // [DXP-01] En-têtes du profileur, en debug seulement, devant le gestionnaire d'erreurs.
@@ -507,7 +508,7 @@ final class AppKernelFactory
             // FIX-01 #12 closed when it stopped YamlParser swallowing this error.
             // Outside production the fallback stays: a developer wants the app to
             // start and tell them what is wrong, not a dead worker.
-            new StreamLogger(channel: LogChannel::CORE)->critical('Configuration failed to load.', [
+            LoggerFactory::create(LogChannel::CORE)->critical('Configuration failed to load.', [
                 'exception' => $e->getMessage(),
                 'env' => $env,
             ]);
@@ -695,7 +696,7 @@ final class AppKernelFactory
      */
     private static function securityLogger(): StreamLogger
     {
-        return new StreamLogger(channel: LogChannel::SECURITY);
+        return LoggerFactory::create(LogChannel::SECURITY);
     }
 
     /**
@@ -949,13 +950,7 @@ final class AppKernelFactory
         // le stockage partagé (Redis avec le cache Redis). Hors dev et test, un cache
         // sans comparaison atomique refuse le démarrage (S-WA-03). Avec
         // `waffle.auth.webauthn.enabled: false`, rien n'est câblé : aucun authenticator.
-        $webAuthn = WebAuthnFactory::authenticators(
-            $container,
-            $config,
-            $cache,
-            new StreamLogger(channel: LogChannel::SECURITY),
-            $env,
-        );
+        $webAuthn = WebAuthnFactory::authenticators($container, $config, $cache, self::securityLogger(), $env);
 
         $authBridge = new AuthenticationBridge($securityContext, [
             new AssertionAuthenticator($assertionVerifier),
