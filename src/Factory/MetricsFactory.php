@@ -78,11 +78,11 @@ final class MetricsFactory
 
     /**
      * Le jeton porteur de `token` ; vide vaut absent. S-A04-07 : l'application lui
-     * applique la règle complète des secrets (KeyMaterial d'utils). ProbeMiddleware
-     * (pipeline) et MetricsMiddleware (telemetry) ne gardent qu'un plancher de 32 octets
-     * de longueur : c'est ici que la règle complète est tenue. En production, un jeton qu'elle refuse arrête le démarrage, en français, sans la
-     * valeur ; hors production, il est ignoré (aucun accès par jeton) et `$logger` le
-     * signale, le journal de sécurité à défaut.
+     * applique la règle complète des secrets (KeyMaterial d'utils), celle que
+     * ProbeMiddleware (pipeline) et MetricsMiddleware (telemetry) appliquent aussi.
+     * Elle la tient avant eux : en production, un jeton qu'elle refuse arrête le
+     * démarrage, en français, sans la valeur ; hors production, il est ignoré (aucun
+     * accès par jeton) et `$logger` le signale, le journal de sécurité à défaut.
      *
      * `$env` vaut, à défaut, `waffle.env`, puis la production (fail-closed).
      *
@@ -107,8 +107,7 @@ final class MetricsFactory
             '%s est ignoré hors production : la règle des secrets le refuse (moins de %d octets de '
             . 'matière de clé une fois l\'hexadécimal ou le base64 décodé, moins de %d octets distincts, '
             . 'séquence de %d octets répétée ou « changeme ») ; aucun accès par jeton à /waffle-metrics '
-            . 'ni au rapport de /readyz. Les middlewares n\'exigent que 32 octets de longueur, '
-            . 'l\'application applique la règle complète à ce jeton. Générez-en un : openssl rand -hex 32.',
+            . 'ni au rapport de /readyz. Générez-en un : openssl rand -hex 32.',
             self::TOKEN_ENV_KEY,
             KeyMaterial::MIN_BYTES,
             KeyMaterial::MIN_DISTINCT_BYTES,

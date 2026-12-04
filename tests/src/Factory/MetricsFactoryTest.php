@@ -60,9 +60,9 @@ final class MetricsFactoryTest extends AbstractTestCase
     }
 
     /**
-     * Des jetons que la règle complète des secrets (KeyMaterial d'utils) refuse. Les
-     * middlewares de pipeline et telemetry n'exigent que 32 octets de longueur ; c'est
-     * l'application qui applique la règle complète à METRICS_TOKEN.
+     * Des jetons que la règle complète des secrets (KeyMaterial d'utils) refuse : celle
+     * que l'application applique à METRICS_TOKEN avant les middlewares de pipeline et
+     * de telemetry, qui l'appliquent aussi.
      *
      * @return iterable<string, array{string}>
      */
