@@ -31,8 +31,9 @@ final class SharedCeremonyStoresTest extends AbstractTestCase
 
         $taken = $store->take(self::CEREMONY);
 
-        self::assertSame('defi', $taken?->challenge());
-        self::assertSame('{"challenge":"defi"}', $taken?->toJson());
+        self::assertNotNull($taken);
+        self::assertSame('defi', $taken->challenge());
+        self::assertSame('{"challenge":"defi"}', $taken->toJson());
         self::assertNull($store->take(self::CEREMONY));
     }
 

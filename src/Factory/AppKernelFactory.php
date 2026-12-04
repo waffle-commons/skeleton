@@ -775,7 +775,9 @@ final class AppKernelFactory
         $container->set(ReflectionServiceInterface::class, new ReflectionService());
         // Validateur injectable et mockable (DX-05) : enveloppe la façade statique Assert.
         $container->set(ValidatorInterface::class, new AssertValidator());
-        $container->set(ArgumentResolverInterface::class, static function (ContainerInterface $c): ArgumentResolverInterface {
+        $container->set(ArgumentResolverInterface::class, static function (
+            ContainerInterface $c,
+        ): ArgumentResolverInterface {
             /** @var ReflectionServiceInterface $reflection */
             $reflection = $c->get(ReflectionServiceInterface::class);
 

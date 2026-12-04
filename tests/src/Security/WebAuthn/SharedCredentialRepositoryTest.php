@@ -63,7 +63,9 @@ final class SharedCredentialRepositoryTest extends AbstractTestCase
         $repository->save(new RegisteredCredential('id-3', 'k3', 'user-b', 0));
 
         $ids = array_map(
-            static fn(\Waffle\Commons\Contracts\Auth\WebAuthn\RegisteredCredentialInterface $c): string => $c->credentialId(),
+            static fn(
+                \Waffle\Commons\Contracts\Auth\WebAuthn\RegisteredCredentialInterface $c,
+            ): string => $c->credentialId(),
             $repository->findByUserHandle('user-a'),
         );
 
