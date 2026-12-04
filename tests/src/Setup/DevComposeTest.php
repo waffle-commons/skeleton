@@ -10,7 +10,10 @@ use PHPUnit\Framework\Attributes\Test;
 /**
  * La pile de développement (docker-compose.yml) : Redis et PostgreSQL ne sont
  * publiés que sur la boucle locale de l'hôte, et chacun exige le mot de passe
- * généré dans .env, sans valeur de repli connue.
+ * généré dans .env, sans valeur de repli connue. Une deuxième pile tourne à côté
+ * (un autre projet, la pile de développement du framework) : aucun nom de conteneur
+ * fixe, et chaque port de l'hôte se règle dans .env, avec le même défaut que
+ * .env.example.
  */
 final class DevComposeTest extends AbstractTestCase
 {
@@ -19,8 +22,34 @@ final class DevComposeTest extends AbstractTestCase
     {
         $services = self::services();
 
-        self::assertSame(['127.0.0.1:6379:6379'], $services['waffle-redis']['ports'] ?? null);
-        self::assertSame(['127.0.0.1:5432:5432'], $services['waffle-postgres']['ports'] ?? null);
+        self::assertSame(['127.0.0.1:${REDIS_PUBLISHED_PORT:-6379}:6379'], $services['waffle-redis']['ports'] ?? null);
+        self::assertSame(['127.0.0.1:${DB_PUBLISHED_PORT:-5432}:5432'], $services['waffle-postgres']['ports'] ?? null);
+    }
+
+    #[Test]
+    public function a_second_stack_runs_beside_this_one(): void
+    {
+        $services = self::services();
+
+        foreach ($services as $name => $service) {
+            self::assertArrayNotHasKey('container_name', $service, $name);
+        }
+
+        self::assertSame(
+            ['${HTTP_PORT:-80}:80', '${HTTPS_PORT:-443}:443', '${HTTP3_PORT:-443}:443/udp'],
+            $services['php']['ports'] ?? null,
+        );
+
+        $example = (string) file_get_contents(dirname(__DIR__, 3) . '/.env.example');
+        foreach ([
+            'HTTP_PORT=80',
+            'HTTPS_PORT=443',
+            'HTTP3_PORT=443',
+            'REDIS_PUBLISHED_PORT=6379',
+            'DB_PUBLISHED_PORT=5432',
+        ] as $line) {
+            self::assertStringContainsString("\n" . $line . "\n", $example);
+        }
     }
 
     #[Test]

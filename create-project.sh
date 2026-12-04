@@ -100,6 +100,9 @@ cat <<'EOF'
   docker compose up -d --build     # pile de développement : FrankenPHP, Redis, PostgreSQL
   curl -k https://localhost/healthz
 
+Un port de l'hôte déjà pris (un autre projet, la pile du framework) : changez-le
+dans .env (HTTP_PORT, HTTPS_PORT, HTTP3_PORT, REDIS_PUBLISHED_PORT, DB_PUBLISHED_PORT).
+
 Les secrets de développement sont générés dans .env. En production, injectez
 APP_SECRET et WAFFLE_AUTH_SECRET, deux valeurs distinctes (openssl rand -hex 32
 pour chacune) : s'il en manque un, s'il garde le marqueur de .env.example ou s'ils
