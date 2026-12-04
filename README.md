@@ -97,7 +97,7 @@ Optimized for Performance and Security.
 docker compose -f docker-compose.prod.yml up --build -d
 ```
 
-Production needs `APP_SECRET` and `WAFFLE_AUTH_SECRET` (32 bytes or more): without them, `docker compose` stops and names the missing variable, and the kernel would refuse to boot anyway. The CSRF signing key derives from `APP_SECRET`; set `WAFFLE_CSRF_SECRET` only to impose a key of your own. Locally, Compose reads them from your `.env`; in a real deployment, inject them from your CI/CD or secret store, never from a committed file.
+Production needs `APP_SECRET` and `WAFFLE_AUTH_SECRET`, two distinct values of 32 bytes or more (`openssl rand -hex 32` for each): without them, `docker compose` stops and names the missing variable, and the kernel refuses to boot when one is missing, keeps the `.env.example` placeholder, or equals the other (`App\Factory\AuthKeySeparation`). The CSRF signing key derives from `APP_SECRET`; set `WAFFLE_CSRF_SECRET` only to impose a key of your own, and `WAFFLE_AUTH_ASSERTION_SECRET`, `WAFFLE_AUTH_JWT_SECRET` or `WAFFLE_AUTH_OAUTH_SECRET` only to replace one of the keys the bridge derives from `WAFFLE_AUTH_SECRET` (see [Bridge interop](#bridge-interop)). Locally, Compose reads them from your `.env`; in a real deployment, inject them from your CI/CD or secret store, never from a committed file.
 
 📂 Directory Structure
 ----------------------

@@ -101,5 +101,9 @@ cat <<'EOF'
   curl -k https://localhost/healthz
 
 Les secrets de développement sont générés dans .env. En production, injectez
-WAFFLE_CSRF_SECRET et WAFFLE_AUTH_SECRET (32 octets ou plus) : voir README.md.
+APP_SECRET et WAFFLE_AUTH_SECRET, deux valeurs distinctes (openssl rand -hex 32
+pour chacune) : s'il en manque un, s'il garde le marqueur de .env.example ou s'ils
+sont égaux, le kernel refuse de démarrer. La clé CSRF dérive d'APP_SECRET ;
+WAFFLE_CSRF_SECRET et WAFFLE_AUTH_{ASSERTION,JWT,OAUTH}_SECRET sont facultatifs.
+Détails : README.md, section « Production Mode (prod) ».
 EOF
