@@ -10,7 +10,6 @@ use Psr\Http\Message\ResponseInterface;
 use RuntimeException;
 use Waffle\Commons\Contracts\Routing\Attribute\Route;
 use Waffle\Commons\Contracts\Security\Attribute\PublicAccess;
-use Waffle\Commons\Routing\Attribute\Argument;
 use Waffle\Core\BaseController;
 use Waffle\Exception\RenderingException;
 
@@ -47,9 +46,7 @@ final class HelloController extends BaseController
      *
      * @throws RenderingException
      */
-    #[Route(path: 'hello/{name}', name: 'hello', arguments: [
-        new Argument(classType: 'string', paramName: 'name', required: false),
-    ])]
+    #[Route(path: 'hello/{name}', name: 'hello')]
     #[PublicAccess]
     public function hello(DemoService $service, string $name): ResponseInterface
     {

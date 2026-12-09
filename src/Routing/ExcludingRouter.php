@@ -42,7 +42,10 @@ final readonly class ExcludingRouter implements RouterInterface
         return new self($routes, RouteTrie::build($routes));
     }
 
-    /** Déjà démarré par {@see self::of()} : rien à refaire. */
+    /**
+     * Déjà démarré par {@see self::of()} : rien à refaire. La méthode du contrat est
+     * dépréciée depuis la 0.1.0-beta8 et disparaît en 1.0.0-RC1, avec celle-ci.
+     */
     #[\Override]
     public function boot(ContainerInterface $container): static
     {

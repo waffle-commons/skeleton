@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace AppTests\Fixture;
 
-use Waffle\Commons\Auth\WebAuthn\WebAuthnRegistrationStoreInterface;
 use Waffle\Commons\Contracts\Auth\WebAuthn\RegistrationOptionsInterface;
+use Waffle\Commons\Contracts\Auth\WebAuthn\WebAuthnRegistrationStoreInterface;
 
 /**
  * Magasin d'enrôlement espion des tests : délègue au vrai magasin et retient, pour

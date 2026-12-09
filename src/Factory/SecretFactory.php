@@ -62,13 +62,15 @@ final class SecretFactory
 
     /**
      * S-A04-03 : contextes HKDF des clés du pont, dérivées de WAFFLE_AUTH_SECRET. Un
-     * contexte par usage : changer une version renouvelle la clé de cet usage seul.
+     * contexte par usage : la clé d'un usage ne sert jamais à un autre. Ce sont les
+     * contextes que publie le contrat d'authentification, ceux du pont : deux
+     * applications qui reçoivent la même racine dérivent les mêmes clés.
      */
-    public const string AUTH_ASSERTION_KEY_INFO = 'waffle-commons/auth/assertion/v1';
+    public const string AUTH_ASSERTION_KEY_INFO = AuthConstant::ASSERTION_KEY_INFO;
 
-    public const string AUTH_JWT_KEY_INFO = 'waffle-commons/auth/jwt-hs256/v1';
+    public const string AUTH_JWT_KEY_INFO = AuthConstant::JWT_KEY_INFO;
 
-    public const string AUTH_OAUTH_TRANSACTION_KEY_INFO = 'waffle-commons/auth/oauth-transaction/v1';
+    public const string AUTH_OAUTH_TRANSACTION_KEY_INFO = AuthConstant::OAUTH_TRANSACTION_KEY_INFO;
 
     /**
      * S-A04-03 : les secrets explicites propres à un usage, qui l'emportent sur la

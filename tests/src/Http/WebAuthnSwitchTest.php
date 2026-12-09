@@ -13,7 +13,7 @@ use Psr\Http\Message\ResponseInterface;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use SplFileInfo;
-use Waffle\Commons\Auth\WebAuthn\WebAuthnAuthenticator;
+use Waffle\Commons\Contracts\Auth\Constant as AuthConstant;
 use Waffle\Commons\Contracts\Core\KernelInterface;
 use Waffle\Commons\Http\Factory\ServerRequestFactory;
 use Waffle\Commons\Http\Factory\StreamFactory;
@@ -73,7 +73,7 @@ final class WebAuthnSwitchTest extends AbstractTestCase
         // Sans authenticator WebAuthn, l'en-tête de connexion ne choisit plus aucun schéma :
         // la requête reste anonyme et finit au routage, jamais en 401.
         $login = self::post($kernel, '/webauthn/register-finish', [
-            WebAuthnAuthenticator::CEREMONY_HEADER => '0123456789abcdef0123456789abcdef',
+            AuthConstant::WEBAUTHN_CEREMONY_HEADER => '0123456789abcdef0123456789abcdef',
         ]);
         self::assertSame($unknown->getStatusCode(), $login->getStatusCode());
 

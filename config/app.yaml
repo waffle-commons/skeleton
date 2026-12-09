@@ -105,6 +105,9 @@ waffle:
     # 429/502/503/504, avec un recul exponentiel à gigue complète plafonné à
     # `max_delay_ms` ; un Retry-After peut dépasser ce plafond, et aucune attente
     # ne démarre au-delà de `budget_ms`. `max_attempts: 1` coupe les reprises.
+    # Bornes du contrat : 1 à 10 tentatives, `base_delay_ms` et `max_delay_ms` de
+    # 1 à 60000 ms, `budget_ms` de 1 à 120000 ms, et `base_delay_ms` ≤
+    # `max_delay_ms` ≤ `budget_ms` ; une valeur hors bornes fait échouer le démarrage.
     resilience:
       connect_timeout_ms: 1000
       total_timeout_ms: 10000
@@ -118,7 +121,9 @@ waffle:
     # `window_seconds`, à partir de `minimum_calls` appels ; ouvert, il répond 503
     # sans connexion. Après `cool_down_seconds`, il laisse passer `half_open_trials`
     # appel(s) d'essai : un succès le referme. Redis indisponible : il laisse
-    # passer, avec un avertissement et une métrique.
+    # passer, avec un avertissement et une métrique. Bornes du contrat : 1 à 100 %
+    # d'échecs, 1 à 3600 s de fenêtre et de refroidissement, au moins 1 appel, 1 à
+    # 10 appels d'essai ; une valeur hors bornes fait échouer le démarrage.
     breaker:
       enabled: true
       failure_rate_percent: 50

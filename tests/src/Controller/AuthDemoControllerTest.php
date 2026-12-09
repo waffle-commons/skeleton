@@ -72,9 +72,9 @@ final class AuthDemoControllerTest extends AbstractTestCase
             }
 
             /**
-             * @param array<array-key, mixed>|null $default
+             * @param array<array-key, string|int|float|bool|array|null>|null $default
              *
-             * @return array<array-key, mixed>|null
+             * @return array<array-key, string|int|float|bool|array|null>|null
              */
             #[\Override]
             public function getArray(string $key, ?array $default = null): ?array

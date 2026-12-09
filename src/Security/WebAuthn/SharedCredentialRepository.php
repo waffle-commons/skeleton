@@ -7,9 +7,9 @@ namespace App\Security\WebAuthn;
 use JsonException;
 use Waffle\Commons\Auth\WebAuthn\Exception\InvalidWebAuthnRegistrationException;
 use Waffle\Commons\Auth\WebAuthn\RegisteredCredential;
-use Waffle\Commons\Auth\WebAuthn\SignCountCompareAndSetInterface;
 use Waffle\Commons\Contracts\Auth\WebAuthn\CredentialRepositoryInterface;
 use Waffle\Commons\Contracts\Auth\WebAuthn\RegisteredCredentialInterface;
+use Waffle\Commons\Contracts\Auth\WebAuthn\SignCountCompareAndSetInterface;
 
 /**
  * Dépôt de passkeys de référence — vitrine WebAuthn (AXE6 / AUTH-01).

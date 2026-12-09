@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AppTests\Security;
 
+use App\Security\RouteParams;
 use App\Security\RouteParamSubjectResolver;
 use AppTests\AbstractTestCase;
 use PHPUnit\Framework\Attributes\Test;
@@ -31,9 +32,12 @@ final class RouteParamSubjectResolverTest extends AbstractTestCase
     {
         $request = $this->request('/hello/Ada')->withAttribute(Constant::ATTR_PARAMS, ['name' => 'Ada']);
 
-        $resolver = new RouteParamSubjectResolver();
+        $subject = new RouteParamSubjectResolver()->resolve($request);
 
-        self::assertSame(['name' => 'Ada'], $resolver->resolve($request));
+        self::assertInstanceOf(RouteParams::class, $subject);
+        self::assertSame(['name' => 'Ada'], $subject->values);
+        self::assertSame('Ada', $subject->get('name'));
+        self::assertNull($subject->get('id'));
     }
 
     #[Test]
@@ -67,14 +71,14 @@ final class RouteParamSubjectResolverTest extends AbstractTestCase
         self::assertNull($resolver->resolve($request));
     }
 
-    /** Le gabarit que l'on copie ne déclare pas `mixed` : son retour est exactement `?array`. */
+    /** Le gabarit que l'on copie ne déclare pas `mixed` : son retour est exactement `?RouteParams`. */
     #[Test]
     public function the_template_declares_its_exact_return_type(): void
     {
         $type = new \ReflectionMethod(RouteParamSubjectResolver::class, 'resolve')->getReturnType();
 
         self::assertInstanceOf(\ReflectionNamedType::class, $type);
-        self::assertSame('array', $type->getName());
+        self::assertSame(RouteParams::class, $type->getName());
         self::assertTrue($type->allowsNull());
     }
 
@@ -83,7 +87,7 @@ final class RouteParamSubjectResolverTest extends AbstractTestCase
     {
         $request = $this->request('/')->withAttribute(Constant::ATTR_PARAMS, ['name' => 'Ada', 0 => 'x', 'n' => 3]);
 
-        self::assertSame(['name' => 'Ada'], new RouteParamSubjectResolver()->resolve($request));
+        self::assertSame(['name' => 'Ada'], new RouteParamSubjectResolver()->resolve($request)?->values);
         self::assertNull(new RouteParamSubjectResolver()->resolve($this->request(
             '/',
         )->withAttribute(Constant::ATTR_PARAMS, [0 => 'x'])));

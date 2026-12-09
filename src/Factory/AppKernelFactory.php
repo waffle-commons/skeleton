@@ -48,7 +48,6 @@ use Waffle\Commons\Contracts\Data\Connection\RelationalConnectionPoolInterface;
 use Waffle\Commons\Contracts\Data\Migration\MigrationRunnerInterface;
 use Waffle\Commons\Contracts\Enum\Failsafe;
 use Waffle\Commons\Contracts\Handler\ArgumentResolverInterface;
-use Waffle\Commons\Contracts\Reactive\BroadcastBufferInterface;
 use Waffle\Commons\Contracts\Security\Csrf\CsrfTokenManagerInterface;
 use Waffle\Commons\Contracts\Service\ReflectionServiceInterface;
 use Waffle\Commons\Contracts\Telemetry\Metrics\MetricsRegistryInterface;
@@ -90,14 +89,11 @@ use Waffle\Commons\Telemetry\Cache\MeteredCache;
 use Waffle\Commons\Telemetry\Metric\ApcuMetricStore;
 use Waffle\Commons\Telemetry\Middleware\TracingMiddleware;
 use Waffle\Commons\Utils\Validation\AssertValidator;
-use Waffle\Event\Listener\BroadcastFlushListener;
 use Waffle\Event\Listener\DeferredTaskFlushListener;
 use Waffle\Event\Listener\OrphanedConnectionListener;
 use Waffle\Event\TerminateEvent;
 use Waffle\Handler\ControllerArgumentResolver;
 use Waffle\Handler\ControllerDispatcher;
-use Waffle\Reactive\RequestBroadcastBuffer;
-use Waffle\Reactive\Sse\SseBroadcastTransport;
 use Waffle\Service\ReflectionService;
 
 /**
@@ -454,12 +450,11 @@ final class AppKernelFactory
     }
 
     /**
-     * 6-reactive (REACTIVE-01) + 6-async (ASYNC-01) : services et flushs
-     * finish-request des axes temps réel et déferralisation, enregistrés AVANT le
-     * diagnostic de connexions pour que les flushs sensibles à la latence
-     * s'exécutent en premier. Les deux services sont les SEULS porteurs d'état à
-     * portée requête de ces axes : enregistrés dans le conteneur, ils sont vidés
-     * par Container::reset() à chaque boucle worker (ResettableInterface).
+     * 6-async (ASYNC-01) : service et flush finish-request de la déferralisation,
+     * enregistrés AVANT le diagnostic de connexions pour que le flush s'exécute en
+     * premier. Le runner est le SEUL porteur d'état à portée requête de cet axe :
+     * enregistré dans le conteneur, il est vidé par Container::reset() à chaque
+     * boucle worker (ResettableInterface).
      */
     private static function registerFinishRequestListeners(
         Container $container,
@@ -467,7 +462,7 @@ final class AppKernelFactory
         LoggerInterface $kernelLogger,
         ?ConnectionTracker $connectionTracker,
     ): void {
-        self::registerReactiveServices($container, $listenerProvider, $kernelLogger);
+        self::registerDeferredTasks($container, $listenerProvider, $kernelLogger);
 
         // DIAG-03 (dev) : alerte de fin de requête sur les connexions non libérées.
         // Sur TerminateEvent (après émission de la réponse), le listener inspecte le
@@ -794,35 +789,17 @@ final class AppKernelFactory
     }
 
     /**
-     * Enregistre les services finish-request des axes temps réel (REACTIVE-01) et
-     * déferralisation (ASYNC-01), puis leurs flushs sur TerminateEvent.
-     *
-     * - Buffer de diffusion : enregistré sous BroadcastBufferInterface pour que les
-     *   write-hooks `#[Broadcast]` y déposent leurs mutations et que Container::reset()
-     *   le vide à chaque boucle worker (il implémente ResettableInterface).
-     * - Runner différé : enregistré sous TaskRunnerInterface (même contrat de reset).
-     * - Listeners TerminateEvent, dans l'ordre : diffusion SSE D'ABORD (poussée
-     *   sensible à la latence), puis drain des tâches différées (potentiellement
-     *   plus long).
+     * Enregistre le runner de tâches différées (ASYNC-01) sous TaskRunnerInterface
+     * (Container::reset() le vide à chaque boucle worker : il implémente
+     * ResettableInterface), puis son drain sur TerminateEvent.
      */
-    private static function registerReactiveServices(
+    private static function registerDeferredTasks(
         ContainerInterface $container,
         ListenerProvider $listenerProvider,
         LoggerInterface $logger,
     ): void {
-        // REACTIVE-01 : buffer à portée requête + transport SSE.
-        $buffer = new RequestBroadcastBuffer();
-        $container->set(BroadcastBufferInterface::class, $buffer);
-
-        // Sink SSE : écrit chaque trame sur la sortie standard (corps de réponse SSE
-        // sous FrankenPHP). Sans état — injectable pour pointer vers un hub/Mercure.
-        $transport = new SseBroadcastTransport(static function (string $frame): void {
-            fwrite(STDOUT, $frame);
-        });
-        $listenerProvider->addListener(TerminateEvent::class, new BroadcastFlushListener($buffer, $transport, $logger));
-
-        // ASYNC-01 : runner de tâches différées + drain finish-request (APRÈS la
-        // diffusion). Budget par défaut (64) ; logger pour l'isolation par tâche.
+        // ASYNC-01 : runner de tâches différées + drain finish-request. Budget par
+        // défaut (64) ; logger pour l'isolation par tâche.
         $runner = new DeferredTaskRunner(budget: DeferredTaskRunner::DEFAULT_BUDGET, logger: $logger);
         $container->set(TaskRunnerInterface::class, $runner);
         $listenerProvider->addListener(TerminateEvent::class, new DeferredTaskFlushListener($runner, $logger));

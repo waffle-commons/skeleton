@@ -13,9 +13,9 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use Waffle\Commons\Auth\WebAuthn\Exception\InvalidWebAuthnRegistrationException;
 use Waffle\Commons\Auth\WebAuthn\RegisteredCredential;
-use Waffle\Commons\Auth\WebAuthn\SignCountCompareAndSetInterface;
 use Waffle\Commons\Cache\Adapter\ArrayCache;
 use Waffle\Commons\Contracts\Auth\WebAuthn\Exception\InvalidWebAuthnAssertionExceptionInterface;
+use Waffle\Commons\Contracts\Auth\WebAuthn\SignCountCompareAndSetInterface;
 use Waffle\Commons\Contracts\Service\ResettableInterface;
 
 /**

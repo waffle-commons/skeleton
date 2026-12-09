@@ -37,7 +37,9 @@ $kernel = AppKernelFactory::create(env: $env, debug: $debug);
 // injectées explicitement dans le runtime (aucun état statique partagé).
 // MAX_REQUESTS : lu dans le registre d’environnement (processus > .env), comme APP_ENV,
 // jamais dans une superglobale depuis le contrôleur frontal.
-$maxRequests = (int) ($envRegistry['MAX_REQUESTS'] ?? 500);
+// Au moins 1 (le contrat attend un entier positif) : la boucle sert une requête
+// avant de lire le plafond, donc 0 ou une valeur négative valaient déjà 1.
+$maxRequests = max(1, (int) ($envRegistry['MAX_REQUESTS'] ?? 500));
 // SEC-03 (Beta6 audit) : racine de dépôt des uploads — permet à UploadedFile::
 // moveTo() de vérifier le confinement via Assert::within() plutôt que de se fier
 // uniquement à Assert::safePath() (qui ne rejette que les segments littéraux `..`).

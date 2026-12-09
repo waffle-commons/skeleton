@@ -6,8 +6,8 @@ namespace App\Security\WebAuthn;
 
 use JsonException;
 use Waffle\Commons\Auth\WebAuthn\AssertionOptions;
-use Waffle\Commons\Auth\WebAuthn\WebAuthnChallengeStoreInterface;
 use Waffle\Commons\Contracts\Auth\WebAuthn\AssertionOptionsInterface;
+use Waffle\Commons\Contracts\Auth\WebAuthn\WebAuthnChallengeStoreInterface;
 
 /**
  * Magasin à usage unique des options d'assertion émises au début d'une connexion

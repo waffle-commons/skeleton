@@ -16,9 +16,9 @@ use AppTests\Fixture\RecordingRegistrationStore;
 use AppTests\Fixture\TestRedis;
 use PHPUnit\Framework\Attributes\Test;
 use Psr\Http\Message\ResponseInterface;
-use Waffle\Commons\Auth\WebAuthn\WebAuthnAuthenticator;
 use Waffle\Commons\Auth\WebAuthn\WebAuthnCeremony;
 use Waffle\Commons\Cache\Adapter\ArrayCache;
+use Waffle\Commons\Contracts\Auth\Constant as AuthConstant;
 use Waffle\Commons\Contracts\Core\KernelInterface;
 use Waffle\Commons\Http\Factory\ServerRequestFactory;
 use Waffle\Commons\Http\Factory\StreamFactory;
@@ -164,7 +164,7 @@ final class WebAuthnRoutesTest extends AbstractTestCase
         $response = self::post(
             $kernel,
             '/webauthn/register-finish',
-            [WebAuthnAuthenticator::CEREMONY_HEADER => '0123456789abcdef0123456789abcdef'],
+            [AuthConstant::WEBAUTHN_CEREMONY_HEADER => '0123456789abcdef0123456789abcdef'],
             '{"id":"inconnu"}',
         );
 

@@ -19,11 +19,11 @@ use AppTests\Fixture\RecordingLogger;
 use PHPUnit\Framework\Attributes\Test;
 use Waffle\Commons\Auth\WebAuthn\Exception\WebAuthnException;
 use Waffle\Commons\Auth\WebAuthn\RegisteredCredential;
-use Waffle\Commons\Auth\WebAuthn\SignCountCompareAndSetInterface;
 use Waffle\Commons\Auth\WebAuthn\WebAuthnCeremony;
 use Waffle\Commons\Cache\Adapter\ArrayCache;
 use Waffle\Commons\Container\Container;
 use Waffle\Commons\Contracts\Auth\WebAuthn\CredentialRepositoryInterface;
+use Waffle\Commons\Contracts\Auth\WebAuthn\SignCountCompareAndSetInterface;
 use Waffle\Commons\Contracts\Constant\Constant;
 use Waffle\Commons\Contracts\Routing\MatchedRoute;
 use Waffle\Commons\Http\Factory\ServerRequestFactory;
@@ -315,7 +315,6 @@ final class WebAuthnFactoryTest extends AbstractTestCase
 
         $router = WebAuthnFactory::router(new ArrayConfig([WebAuthnFactory::ENABLED_KEY => false]), $booted);
 
-        self::assertSame($router, $router->boot(new Container()));
         self::assertSame($kept, $router->getRoutes());
         $match = $router->matchRequest(new ServerRequestFactory()->createServerRequest(
             'GET',
@@ -327,5 +326,20 @@ final class WebAuthnFactoryTest extends AbstractTestCase
         self::assertSame('index', $hello?->method);
 
         self::assertSame($booted, WebAuthnFactory::router(new ArrayConfig([]), $booted));
+    }
+
+    /**
+     * Le routeur filtré est déjà démarré : `boot()` le rend tel quel.
+     *
+     * @deprecated depuis la 0.1.0-beta8 : teste RouterInterface::boot(), déprécié (B15) ;
+     *             retiré avec lui en 1.0.0-RC1
+     */
+    #[Test]
+    public function the_filtered_router_is_already_booted(): void
+    {
+        $booted = new Router(APP_ROOT . '/src/Controller')->boot(new Container());
+        $router = WebAuthnFactory::router(new ArrayConfig([WebAuthnFactory::ENABLED_KEY => false]), $booted);
+
+        self::assertSame($router, $router->boot(new Container()));
     }
 }

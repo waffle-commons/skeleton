@@ -6,8 +6,8 @@ namespace App\Security\WebAuthn;
 
 use JsonException;
 use Waffle\Commons\Auth\WebAuthn\RegistrationOptions;
-use Waffle\Commons\Auth\WebAuthn\WebAuthnRegistrationStoreInterface;
 use Waffle\Commons\Contracts\Auth\WebAuthn\RegistrationOptionsInterface;
+use Waffle\Commons\Contracts\Auth\WebAuthn\WebAuthnRegistrationStoreInterface;
 
 /**
  * Magasin à usage unique des options d'enrôlement émises par
