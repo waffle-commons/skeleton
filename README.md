@@ -109,7 +109,7 @@ A Waffle application follows a strict but simple structure:
 .
 ├── config/                       # ⚙️ Configuration
 │   ├── app.yaml                  # Main Waffle Configuration
-│   └── preload.php               # Opcache Preloading Script
+│   └── preload.php               # Opcache Preloading Script (the framework's classes: src/Preload/FrameworkSources.php)
 ├── docker/                       # 🐳 Infrastructure as Code (Dockerfile, Caddyfile, PHP config)
 ├── migrations/                   # 🗃️ Versioned SQL migration scripts (bin/waffle db:migrate)
 ├── public/                       # 🌍 Web Entry Point (index.php)
@@ -118,6 +118,7 @@ A Waffle application follows a strict but simple structure:
 │   ├── Controller/               # HTTP Entry points
 │   ├── Factory/                  # Application Factory
 │   │  ├── AppKernelFactory.php   # The Kernel Factory (Dependencies)
+│   ├── Preload/                  # What config/preload.php preloads (FrameworkSources)
 │   ├── Service/                  # Business Logic
 │   └── Kernel.php                # The Application Core (Configuration & Boot)
 ├── tests/                        # 🧪 PHPUnit Test Suite
