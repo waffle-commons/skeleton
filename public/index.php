@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Factory\AppKernelFactory;
+use App\Factory\FrontControllerGuard;
 use Waffle\Commons\Config\DotEnv;
 use Waffle\Commons\Contracts\Constant\Constant;
 use Waffle\Commons\Http\Emitter\ResponseEmitter;
@@ -26,6 +27,11 @@ const APP_CONFIG = 'config';
 $envRegistry = array_merge(new DotEnv(path: $root)->load(), getenv());
 $env = $envRegistry[Constant::APP_ENV] ?? Constant::ENV_PROD;
 $debug = filter_var($envRegistry[Constant::APP_DEBUG] ?? false, FILTER_VALIDATE_BOOL);
+
+// GW-06 : APP_ENV=test est réservé à la suite de tests, qui ne passe pas par ce
+// fichier. Servi, il accepterait le debug et une liste d'hôtes de confiance vide :
+// le contrôleur frontal refuse de démarrer.
+FrontControllerGuard::assertServable($env);
 
 // 1. Contexte & assemblage.
 // On délègue à la Factory la création des implémentations concrètes.
