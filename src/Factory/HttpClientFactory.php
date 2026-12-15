@@ -104,11 +104,17 @@ final class HttpClientFactory
         );
     }
 
-    /** L'état partagé des disjoncteurs, dans le Redis de `waffle.http_client.breaker.redis_dsn`. */
+    /**
+     * L'état partagé des disjoncteurs, dans le Redis de `waffle.http_client.breaker.redis_dsn`,
+     * sous `redis_prefix` (par défaut `waffle:circuit:`).
+     */
     public static function circuitStorage(ConfigInterface $config): RedisCircuitStateStorage
     {
-        return new RedisCircuitStateStorage(RedisPoolFactory::create(
-            $config->getString(key: self::BREAKER . 'redis_dsn') ?? 'redis://127.0.0.1:6379',
-        ));
+        $prefix = $config->getString(self::BREAKER . 'redis_prefix') ?? '';
+
+        return new RedisCircuitStateStorage(
+            RedisPoolFactory::create($config->getString(key: self::BREAKER . 'redis_dsn') ?? 'redis://127.0.0.1:6379'),
+            $prefix !== '' ? $prefix : RedisCircuitStateStorage::DEFAULT_PREFIX,
+        );
     }
 }

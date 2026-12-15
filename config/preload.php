@@ -11,11 +11,16 @@
  * interfaces sont déjà liés, et seul l’autoloader les charge dans le bon ordre,
  * interfaces PSR comprises (elles vivent hors de vendor/waffle-commons). Une classe
  * dont une dépendance optionnelle n’est pas installée est simplement ignorée.
+ *
+ * Le framework est reconnu au dossier src/ de chacun de ses paquets installés sous
+ * vendor/waffle-commons/ (App\Preload\FrameworkSources), jamais à une sous-chaîne du
+ * chemin : celui du projet peut lui-même contenir « /waffle-commons/ » (D10).
  */
 
 declare(strict_types=1);
 
-$autoload = __DIR__ . '/../vendor/autoload.php';
+$vendor = dirname(__DIR__) . '/vendor';
+$autoload = $vendor . '/autoload.php';
 if (!is_file($autoload)) {
     return;
 }
@@ -23,7 +28,7 @@ if (!is_file($autoload)) {
 /** @var Composer\Autoload\ClassLoader $loader */
 $loader = require $autoload;
 
-(static function (Composer\Autoload\ClassLoader $loader): void {
+(static function (Composer\Autoload\ClassLoader $loader, App\Preload\FrameworkSources $framework): void {
     // La carte de classes est lue sur le chargeur, jamais en incluant
     // vendor/composer/autoload_classmap.php : un fichier inclus pendant le
     // préchargement reste figé en mémoire pour tout le processus, et Composer
@@ -31,11 +36,7 @@ $loader = require $autoload;
     // En production, la carte est complète (dump-autoload --classmap-authoritative).
     foreach ($loader->getClassMap() as $class => $file) {
         // Seul le framework est ciblé ; ses dépendances (PSR, etc.) suivent via l’autoloader.
-        if (
-            !str_contains($file, '/waffle-commons/')
-            || str_contains($file, '/tests/')
-            || str_contains($file, '/bin/')
-        ) {
+        if (!$framework->contains($file)) {
             continue;
         }
 
@@ -51,4 +52,4 @@ $loader = require $autoload;
             error_log(sprintf('Préchargement ignoré pour %s : %s', $class, $t->getMessage()));
         }
     }
-})($loader);
+})($loader, App\Preload\FrameworkSources::in($vendor));

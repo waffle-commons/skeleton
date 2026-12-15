@@ -1,0 +1,19 @@
+# Surcouche de test du kernel complet (tests/src/Factory/KernelWiringTest.php).
+#
+# L'environnement `wiring` n'est ni `dev` ni `test` : il reçoit les garde-fous de
+# la production. Elle monte les limiteurs (leurs pools Redis sont paresseux :
+# aucune connexion n'est ouverte au boot, et le port 1 n'écoute nulle part) et le
+# cookie de session sécurisé, pour vérifier l'ordre de la pile tel qu'assemblé.
+waffle:
+  security:
+    cookie:
+      secure: true
+    rate_limit:
+      enabled: true
+      redis_dsn: 'redis://127.0.0.1:1'
+  # S-WA-03 : la production exige le magasin WebAuthn atomique, donc le cache Redis.
+  # Paresseux, comme les pools : le port 1 n'écoute nulle part, et aucune connexion
+  # n'est ouverte au boot.
+  cache:
+    adapter: 'redis'
+    redis_dsn: 'redis://127.0.0.1:1'

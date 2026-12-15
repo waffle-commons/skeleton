@@ -5,13 +5,13 @@ declare(strict_types=1);
 namespace App\Controller;
 
 use App\Async\LogAuditTask;
+use App\Factory\LoggerFactory;
 use Psr\Http\Message\ResponseInterface;
 use Waffle\Commons\Contracts\Async\TaskRunnerInterface;
 use Waffle\Commons\Contracts\Routing\Attribute\Route;
 use Waffle\Commons\Contracts\Routing\Constant as Routing;
 use Waffle\Commons\Contracts\Security\Attribute\PublicAccess;
 use Waffle\Commons\Log\Channel\LogChannel;
-use Waffle\Commons\Log\StreamLogger;
 use Waffle\Core\BaseController;
 use Waffle\Exception\RenderingException;
 
@@ -36,10 +36,7 @@ final class AsyncDemoController extends BaseController
     #[PublicAccess]
     public function deferAudit(TaskRunnerInterface $runner): ResponseInterface
     {
-        $runner->defer(new LogAuditTask(
-            logger: new StreamLogger(channel: LogChannel::APP),
-            action: 'demo.order.shipped',
-        ));
+        $runner->defer(new LogAuditTask(logger: LoggerFactory::create(LogChannel::APP), action: 'demo.order.shipped'));
 
         return $this->jsonResponse(data: [
             'deferred' => true,

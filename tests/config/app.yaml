@@ -20,6 +20,12 @@ waffle:
     # puis patiente ; tant qu'il existe, /readyz répond 503 alors que PHP sert encore
     # le reste du trafic. Ensuite SIGTERM, et le grace_period de Caddy draine l'en-cours.
     drain_marker: '/tmp/waffle-draining'
+  # Le rapport détaillé de /readyz est servi à la boucle locale sous test
+  # (tests/src/Health/ProbeEndpointsTest.php) ; l'application n'ouvre aucune adresse par défaut.
+  telemetry:
+    metrics:
+      allowed_ips:
+        - '127.0.0.1'
   security:
     level: 10
     csrf:
@@ -86,4 +92,18 @@ waffle:
     # RFC-023 §3.2 : interpolé depuis DB_CONNECT_TIMEOUT — reste `null` (⇒ défaut 2)
     # tant que la variable n'est pas injectée dans le registre d'env du test.
     connect_timeout: '%env(DB_CONNECT_TIMEOUT)%'
+    # S-A10-07 : durée maximale d'une requête SQL, en millisecondes, posée sur chaque
+    # connexion neuve (statement_timeout, max_execution_time ou max_statement_time).
+    # Interpolée depuis DB_STATEMENT_TIMEOUT_MS ; absente ou invalide ⇒ 5000, 0 la coupe.
+    statement_timeout_ms: '%env(DB_STATEMENT_TIMEOUT_MS)%'
+    # S-A10-07 : délais réseau côté client de PostgreSQL, passés à libpq dans le DSN.
+    # Keepalives TCP (secondes, puis nombre de sondes) : une connexion inactive dont la
+    # base a disparu est déclarée morte en ~11 s. tcp_user_timeout (millisecondes) : une
+    # requête qui n'est plus acquittée (réseau coupé) échoue dans ce délai ; 0 le coupe.
+    # Interpolés depuis DB_KEEPALIVES_IDLE, DB_KEEPALIVES_INTERVAL, DB_KEEPALIVES_COUNT
+    # et DB_TCP_USER_TIMEOUT_MS ; absents ou invalides ⇒ 5, 2, 3 et 5000.
+    keepalives_idle: '%env(DB_KEEPALIVES_IDLE)%'
+    keepalives_interval: '%env(DB_KEEPALIVES_INTERVAL)%'
+    keepalives_count: '%env(DB_KEEPALIVES_COUNT)%'
+    tcp_user_timeout_ms: '%env(DB_TCP_USER_TIMEOUT_MS)%'
     migrations_path: 'migrations'

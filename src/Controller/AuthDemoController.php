@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Factory\AuthKeys;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use Waffle\Commons\Auth\Codec\Base64Url;
 use Waffle\Commons\Auth\Exception\AuthenticationException;
 use Waffle\Commons\Contracts\Auth\Constant as AuthConstant;
 use Waffle\Commons\Contracts\Auth\UserIdentityInterface;
@@ -31,7 +33,10 @@ use Waffle\Exception\RenderingException;
 final class AuthDemoController extends BaseController
 {
     /**
-     * Émet un JWT HS256 de démonstration, signé avec le secret du pont.
+     * Émet un JWT HS256 de démonstration, signé avec la clé JWT dérivée du secret du pont.
+     * `$authKeys` sont les clés du kernel, résolues une fois au démarrage et injectées :
+     * celles que vérifie le pont, y compris quand le secret, absent en dev, est tiré au
+     * hasard (S-A04-03).
      *
      * Usage :
      *   TOKEN=$(curl -sk -X POST https://localhost:8443/auth/demo-token | jq -r .token)
@@ -51,7 +56,7 @@ final class AuthDemoController extends BaseController
     // simplement cette route au profit de son IdP.
     #[Route(path: 'auth/demo-token', methods: [Routing::METHOD_POST], name: 'token')]
     #[PublicAccess]
-    public function demoToken(ConfigInterface $config): ResponseInterface
+    public function demoToken(ConfigInterface $config, AuthKeys $authKeys): ResponseInterface
     {
         // Fail-closed : hors `dev`, cette route n'existe pas. Le 404 (plutôt
         // qu'un 403) évite de révéler qu'un émetteur de jetons est présent dans
@@ -60,7 +65,9 @@ final class AuthDemoController extends BaseController
             throw new RouteNotFoundException('No route found for "POST /auth/demo-token".');
         }
 
-        $secret = (string) $config->getString('waffle.auth.secret');
+        // S-A04-03 : la clé JWT dérivée du secret du pont, celle que vérifie le kernel ;
+        // jamais le secret lui-même, qui ne signe rien, ni une clé tirée à chaque requête.
+        $secret = $authKeys->jwt;
         $now = time();
 
         $claims = [
@@ -73,16 +80,14 @@ final class AuthDemoController extends BaseController
             'exp' => $now + 300,
         ];
 
-        // Assemblage JWS compact : base64url(en-tête).base64url(payload).base64url(HMAC).
-        $encode = static fn(string $bin): string => rtrim(
-            strtr(base64_encode($bin), from: '+/', to: '-_'),
-            characters: '=',
-        );
+        // Assemblage JWS compact : base64url(en-tête).base64url(payload).base64url(HMAC),
+        // avec le codec Base64url du composant auth. Celui-ci ne fournit pas d'émetteur
+        // de JWT (il valide seulement) : la signature reste assemblée ici.
         $signingInput =
-            $encode(json_encode(['alg' => 'HS256', 'typ' => 'JWT'], JSON_THROW_ON_ERROR))
+            Base64Url::encode(json_encode(['alg' => 'HS256', 'typ' => 'JWT'], JSON_THROW_ON_ERROR))
             . '.'
-            . $encode(json_encode($claims, JSON_THROW_ON_ERROR));
-        $token = $signingInput . '.' . $encode(hash_hmac('sha256', $signingInput, $secret, binary: true));
+            . Base64Url::encode(json_encode($claims, JSON_THROW_ON_ERROR));
+        $token = $signingInput . '.' . Base64Url::encode(hash_hmac('sha256', $signingInput, $secret, binary: true));
 
         return $this->jsonResponse(data: [
             'token' => $token,

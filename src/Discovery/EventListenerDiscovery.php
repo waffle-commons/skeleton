@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace App\Discovery;
 
+use ReflectionClass;
 use Waffle\Commons\Contracts\EventDispatcher\EventListenerInterface;
+use Waffle\Commons\EventDispatcher\Attribute\AsEventListener;
 use Waffle\Commons\EventDispatcher\Provider\ListenerProvider;
+use Waffle\Commons\Utils\Service\ClassParser;
 
 /**
  * Découverte des écouteurs d'événements : scanne un répertoire à la recherche
@@ -13,8 +16,10 @@ use Waffle\Commons\EventDispatcher\Provider\ListenerProvider;
  * `ListenerProvider`.
  *
  * Extrait de `AppKernelFactory` (refactorisation Beta-4) pour garder la fabrique
- * du kernel concentrée sur le câblage : le scan de fichiers + l'extraction de
- * FQCN via `token_get_all` sont une responsabilité distincte.
+ * du kernel concentrée sur le câblage. Le nom de classe vient du `ClassParser`
+ * partagé (paquet utils, tokenizer natif : un `X::class` dans un attribut n'est
+ * jamais pris pour une déclaration), et l'attribut est lu par réflexion sur la
+ * classe et ses méthodes, jamais par une recherche de sous-chaîne.
  */
 final class EventListenerDiscovery
 {
@@ -27,6 +32,7 @@ final class EventListenerDiscovery
             return;
         }
 
+        $parser = new ClassParser();
         $iterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator(
             $directory,
             \RecursiveDirectoryIterator::SKIP_DOTS,
@@ -37,118 +43,52 @@ final class EventListenerDiscovery
                 continue;
             }
 
-            self::registerFile($provider, $file);
+            self::registerFile($provider, $parser, $file);
         }
     }
 
     /**
      * Enregistre un unique fichier s'il déclare bien un écouteur.
      */
-    private static function registerFile(ListenerProvider $provider, \SplFileInfo $file): void
+    private static function registerFile(ListenerProvider $provider, ClassParser $parser, \SplFileInfo $file): void
     {
         if (!$file->isFile() || $file->getExtension() !== 'php') {
             return;
         }
 
-        $content = file_get_contents($file->getPathname());
-        if ($content === false || !str_contains($content, 'AsEventListener')) {
-            return;
-        }
-
-        $fqcn = self::extractClassName($file->getPathname());
+        $fqcn = $parser->className($file->getPathname());
         if ($fqcn === '' || !class_exists($fqcn)) {
             return;
         }
 
-        $instance = new $fqcn();
+        $class = new ReflectionClass($fqcn);
+        if (!$class->implementsInterface(EventListenerInterface::class) || !self::isMarked($class)) {
+            return;
+        }
+
+        $instance = $class->newInstance();
         if ($instance instanceof EventListenerInterface) {
             $provider->register($instance);
         }
     }
 
     /**
-     * Extrait le FQCN d'un fichier PHP via `token_get_all`, en composant le
-     * namespace et le nom de classe lus séparément.
-     */
-    private static function extractClassName(string $path): string
-    {
-        $contents = file_get_contents($path);
-        if ($contents === false) {
-            return '';
-        }
-
-        $tokens = token_get_all($contents);
-        $class = self::readClassName($tokens);
-        if ($class === '') {
-            return '';
-        }
-
-        $namespace = self::readNamespace($tokens);
-
-        return $namespace !== '' ? $namespace . '\\' . $class : $class;
-    }
-
-    /**
-     * Lit le namespace déclaré (chaîne vide si aucun).
+     * Vrai si la classe, ou l'une de ses méthodes, porte `#[AsEventListener]`.
      *
-     * @param list<string|array{0: int, 1: string, 2: int}> $tokens
+     * @param ReflectionClass<object> $class
      */
-    private static function readNamespace(array $tokens): string
+    private static function isMarked(ReflectionClass $class): bool
     {
-        $count = count($tokens);
-        for ($i = 0; $i < $count; $i++) {
-            $token = $tokens[$i];
-            if (!is_array($token) || $token[0] !== T_NAMESPACE) {
-                continue;
-            }
-
-            $namespace = '';
-            while (++$i < $count) {
-                $part = $tokens[$i];
-                if ($part === ';' || $part === '{') {
-                    break;
-                }
-                // Le blanc qui suit `namespace` est un token à part entière :
-                // l'agréger produirait un FQCN préfixé d'une espace, que
-                // `class_exists()` ne résout pas — l'écouteur serait alors
-                // silencieusement ignoré.
-                if (is_array($part) && $part[0] !== T_WHITESPACE) {
-                    $namespace .= $part[1];
-                }
-            }
-
-            return $namespace;
+        if ($class->getAttributes(AsEventListener::class) !== []) {
+            return true;
         }
 
-        return '';
-    }
-
-    /**
-     * Lit le premier nom de classe/interface/trait/enum déclaré (chaîne vide
-     * si aucun).
-     *
-     * @param list<string|array{0: int, 1: string, 2: int}> $tokens
-     */
-    private static function readClassName(array $tokens): string
-    {
-        $count = count($tokens);
-        for ($i = 0; $i < $count; $i++) {
-            $token = $tokens[$i];
-            if (!is_array($token) || !in_array($token[0], [T_CLASS, T_INTERFACE, T_TRAIT, T_ENUM], true)) {
-                continue;
-            }
-
-            while (++$i < $count) {
-                $part = $tokens[$i];
-                if (is_array($part) && $part[0] === T_STRING) {
-                    return $part[1];
-                }
-                if ($part === '{') {
-                    break;
-                }
+        foreach ($class->getMethods() as $method) {
+            if ($method->getAttributes(AsEventListener::class) !== []) {
+                return true;
             }
         }
 
-        return '';
+        return false;
     }
 }

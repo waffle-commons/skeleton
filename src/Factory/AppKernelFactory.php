@@ -5,9 +5,8 @@ declare(strict_types=1);
 namespace App\Factory;
 
 use App\Discovery\EventListenerDiscovery;
+use App\Exception\InsecureSessionCookieException;
 use App\Kernel;
-use App\Security\WebAuthn\InMemoryChallengeStore;
-use App\Security\WebAuthn\InMemoryCredentialRepository;
 use PDO;
 use Psr\Http\Message\RequestFactoryInterface;
 use Psr\Http\Message\ResponseFactoryInterface;
@@ -29,11 +28,7 @@ use Waffle\Commons\Auth\Middleware\AuthenticationMiddleware;
 use Waffle\Commons\Auth\SecurityContext;
 use Waffle\Commons\Auth\Uab\AuthBridgeSigner;
 use Waffle\Commons\Auth\Uab\AuthBridgeVerifier;
-use Waffle\Commons\Auth\WebAuthn\WebAuthnAuthenticator;
-use Waffle\Commons\Auth\WebAuthn\WebAuthnCeremony;
-use Waffle\Commons\Auth\WebAuthn\WebAuthnLibAdapter;
 use Waffle\Commons\Cache\Factory\CacheFactory;
-use Waffle\Commons\Cache\Health\CacheHealthCheck;
 use Waffle\Commons\Config\Config;
 use Waffle\Commons\Config\DotEnv;
 use Waffle\Commons\Config\Exception\InvalidConfigurationException;
@@ -41,7 +36,6 @@ use Waffle\Commons\Container\Container;
 use Waffle\Commons\Contracts\Async\TaskRunnerInterface;
 use Waffle\Commons\Contracts\Auth\AuthenticationBridgeInterface;
 use Waffle\Commons\Contracts\Auth\SecurityContextInterface;
-use Waffle\Commons\Contracts\Auth\WebAuthn\CredentialRepositoryInterface;
 use Waffle\Commons\Contracts\Cache\CacheInterface;
 use Waffle\Commons\Contracts\Cache\Constant as CacheConstant;
 use Waffle\Commons\Contracts\Config\ConfigInterface;
@@ -54,18 +48,14 @@ use Waffle\Commons\Contracts\Data\Connection\RelationalConnectionPoolInterface;
 use Waffle\Commons\Contracts\Data\Migration\MigrationRunnerInterface;
 use Waffle\Commons\Contracts\Enum\Failsafe;
 use Waffle\Commons\Contracts\Handler\ArgumentResolverInterface;
-use Waffle\Commons\Contracts\Reactive\BroadcastBufferInterface;
 use Waffle\Commons\Contracts\Security\Csrf\CsrfTokenManagerInterface;
 use Waffle\Commons\Contracts\Service\ReflectionServiceInterface;
-use Waffle\Commons\Contracts\Telemetry\Metrics\MetricsCollectorInterface;
 use Waffle\Commons\Contracts\Telemetry\Metrics\MetricsRegistryInterface;
-use Waffle\Commons\Contracts\Telemetry\Metrics\NullMetricsRegistry;
 use Waffle\Commons\Contracts\Telemetry\NullTextMapPropagator;
 use Waffle\Commons\Contracts\Telemetry\NullTracer;
 use Waffle\Commons\Contracts\Telemetry\TracerInterface;
 use Waffle\Commons\Contracts\Validation\ValidatorInterface;
 use Waffle\Commons\Data\Connection\PDOConnectionPool;
-use Waffle\Commons\Data\Health\ConnectionPoolHealthCheck;
 use Waffle\Commons\Data\Middleware\TransactionIsolationMiddleware;
 use Waffle\Commons\Data\Migration\MigrationRunner;
 use Waffle\Commons\ErrorHandler\Middleware\ErrorHandlerMiddleware;
@@ -82,8 +72,6 @@ use Waffle\Commons\HttpClient\Security\SsrfGuard;
 use Waffle\Commons\Log\Channel\LogChannel;
 use Waffle\Commons\Log\StreamLogger;
 use Waffle\Commons\Pipeline\CoreRoutingMiddleware;
-use Waffle\Commons\Pipeline\Health\ReadinessProbe;
-use Waffle\Commons\Pipeline\Middleware\ProbeMiddleware;
 use Waffle\Commons\Pipeline\Middleware\SecureHeadersMiddleware;
 use Waffle\Commons\Pipeline\Middleware\TrustedHostMiddleware;
 use Waffle\Commons\Pipeline\MiddlewareStack;
@@ -98,23 +86,14 @@ use Waffle\Commons\Security\Middleware\CsrfMiddleware;
 use Waffle\Commons\Security\Middleware\SecurityMiddleware;
 use Waffle\Commons\Security\Security;
 use Waffle\Commons\Telemetry\Cache\MeteredCache;
-use Waffle\Commons\Telemetry\Collector\GcCollector;
-use Waffle\Commons\Telemetry\Collector\MemoryCollector;
-use Waffle\Commons\Telemetry\Collector\PoolUtilizationCollector;
-use Waffle\Commons\Telemetry\Exporter\PrometheusExporter;
 use Waffle\Commons\Telemetry\Metric\ApcuMetricStore;
-use Waffle\Commons\Telemetry\Metric\MetricsRegistry;
-use Waffle\Commons\Telemetry\Middleware\MetricsMiddleware;
 use Waffle\Commons\Telemetry\Middleware\TracingMiddleware;
 use Waffle\Commons\Utils\Validation\AssertValidator;
-use Waffle\Event\Listener\BroadcastFlushListener;
 use Waffle\Event\Listener\DeferredTaskFlushListener;
 use Waffle\Event\Listener\OrphanedConnectionListener;
 use Waffle\Event\TerminateEvent;
 use Waffle\Handler\ControllerArgumentResolver;
 use Waffle\Handler\ControllerDispatcher;
-use Waffle\Reactive\RequestBroadcastBuffer;
-use Waffle\Reactive\Sse\SseBroadcastTransport;
 use Waffle\Service\ReflectionService;
 
 /**
@@ -122,11 +101,8 @@ use Waffle\Service\ReflectionService;
  */
 final class AppKernelFactory
 {
-    /**
-     * BENCH-04 : plafond par défaut du pool PDO, aligné sur le défaut historique
-     * de PDOConnectionPool (utilisé quand DB_POOL_SIZE est absente ou invalide).
-     */
-    private const int DEFAULT_POOL_SIZE = 8;
+    /** S-A02-08 : la clé qui force l'attribut Secure du cookie de session. */
+    public const string SECURE_COOKIE_KEY = 'waffle.security.cookie.secure';
 
     /**
      * Construit le Kernel entièrement assemblé.
@@ -141,21 +117,152 @@ final class AppKernelFactory
         // le confort du développement local).
         self::assertNotDebugInProduction($env, $debug);
 
-        /** @var string $root */
-        $root = APP_ROOT;
-        $rootConfig = $root . DIRECTORY_SEPARATOR . APP_CONFIG;
-
-        $isDev = $env === Constant::ENV_DEV;
-
         // DIAG-03 (dev) : registre des connexions ouvertes à portée requête. Injecté
         // dans les propriétaires de connexions (pool PDO, Redis, flux) et inspecté
         // par OrphanedConnectionListener en fin de requête. Null en prod ⇒ aucun coût.
-        $connectionTracker = $isDev ? new ConnectionTracker() : null;
+        $connectionTracker = $env === Constant::ENV_DEV ? new ConnectionTracker() : null;
 
         // 1. Instanciation du Container concret (paquet waffle-commons/container).
         // DIAG-02 (dev) : lock() refuse de démarrer si un service partagé garde un
         // état mutable sans implémenter ResettableInterface (scan worker-safety).
-        $container = new Container(strictComplianceScan: $isDev);
+        $container = new Container(strictComplianceScan: $connectionTracker !== null);
+
+        // 1-bis-2-3. Les factories PSR-17 + le traceur, la configuration.
+        $http = self::registerHttpKit($container, $connectionTracker, $debug);
+        $settings = self::loadSettings($container, $env, $debug);
+        $config = $settings->config;
+        $httpClient = self::buildHttpClient($container, $config, $http);
+
+        // 3-bis. Pont d'Authentification Universel (RFC-021, paquet waffle-commons/auth) :
+        // schémas entrants, câblés dans une fabrique dédiée. Le secret est résolu ici
+        // une seule fois : il sert aussi à la propagation sortante (étape 4-bis). Il ne signe
+        // rien lui-même : chaque usage reçoit sa clé dérivée (S-A04-03, SecretFactory::authKeys()).
+        $authKeys = SecretFactory::authKeys($config, $env, self::securityLogger());
+        // Le même jeu de clés sert au contrôleur de démonstration, par injection : résolu
+        // une fois au démarrage, jamais tiré à nouveau à chaque requête (S-A04-03).
+        $container->set(AuthKeys::class, $authKeys);
+
+        // 3-ter. Cache PSR-16 (RFC-013), pool de connexions + migration runner (RFC-022).
+        //     Construits avant le pont : le magasin de défis WebAuthn vit dans le cache
+        //     partagé. Ils ne dépendent que de la configuration et du traceur de connexions.
+        $connectionPool = self::buildConnectionPool($config, $connectionTracker);
+        $rawCache = self::registerDataServices(
+            $container,
+            $settings->root,
+            $config,
+            $connectionPool,
+            $connectionTracker,
+        );
+
+        $authBridge = self::wireUniversalAuthBridge($container, $config, $authKeys, $rawCache, $env);
+
+        // 3. Instanciation de Security (paquet waffle-commons/security).
+        $security = new Security($config);
+
+        // 4. Décoration du container par le SecureContainer (secureContainer()).
+        $securityContext = self::securityContext($container);
+        $secureContainer = self::secureContainer($container, $security, $securityContext);
+
+        // 4-bis. Propagation sortante (RFC-021 §4.7) : le client PSR-18 est décoré —
+        // toute requête vers un hôte de `waffle.auth.assert_hosts` porte l'assertion
+        // signée quand une identité est active. La variante « settling » garde un lot
+        // concurrent sous les décorateurs de résilience (RFC-024 §3.3).
+        $authenticatedClient = self::buildAuthenticatedClient($config, $securityContext, $authKeys, $httpClient);
+
+        // 5. Instanciation des middlewares du pipeline : gestion d'erreurs d'abord.
+        $stack = self::newStack($http, $debug);
+
+        // 5t. Télémétrie (AXE 5 / OBS-02) — endpoint /waffle-metrics + métriques de
+        //     requête. Compteurs en mémoire partagée APCu (jamais sur le tas worker) ;
+        //     repli no-op (NullMetricsRegistry) sans APCu. Placé tôt : /waffle-metrics
+        //     court-circuite avant le pipeline applicatif et applique sa propre sécurité
+        //     fail-closed, réglée par `waffle.telemetry.metrics.*` (S-A01-08) : le jeton
+        //     porteur ou une adresse de la liste, rien par défaut (MetricsFactory). Le
+        //     TracingMiddleware ouvre le span serveur racine (extraction du `traceparent`
+        //     entrant) et compte requêtes + durées (no-op tant que le tracer est le NullTracer).
+        $metricStore = MetricsFactory::store();
+        $metricsRegistry = MetricsFactory::registry($metricStore);
+        $container->set(MetricsRegistryInterface::class, $metricsRegistry);
+
+        // 5u. Le cache PSR-16 et le pool (construits à l'étape 3-ter) servent les
+        //     sondes de disponibilité (5w) et le routeur.
+
+        // 5v. AXE 5 / OBS-02 : décorateur cache-hit-ratio — enveloppe le cache partagé
+        //     pour alimenter `waffle_cache_hits_total` / `_misses_total` dans le registre
+        //     APCu (jamais sur le tas worker), exposés via /waffle-metrics. Réenregistré
+        //     dans le conteneur : Router et tout consommateur reçoivent la version mesurée.
+        $cache = new MeteredCache($rawCache, $metricsRegistry);
+        $container->set(CacheInterface::class, $cache);
+
+        $assembly = new KernelAssembly($settings, $container, $http, $securityContext, $metricsRegistry);
+        self::mountObservability($assembly, $stack, $connectionPool, $rawCache, $metricStore);
+        self::mountEdge($assembly, $stack, $authBridge);
+
+        // 5b. Mise en place du dispatcher d'événements et de ses listeners découverts.
+        $listenerProvider = self::discoverListeners($settings);
+        $eventDispatcher = new EventDispatcher($listenerProvider);
+
+        // 6. Logger du kernel. Le kernel lui-même est construit plus bas (étape 9),
+        //    une fois tous ses collaborateurs prêts — injection par constructeur (ARCH-03).
+        //    Chaque journal de l'application passe par LoggerFactory (WAFFLE_LOG_STREAM).
+        $kernelLogger = LoggerFactory::create(LogChannel::CORE);
+
+        // 6-net. Résilience sortante (NET-02/03, RFC-024 §3.3) : les clients sortants
+        //     enregistrés sont RetryingClient(CircuitBreakerClient(…)) — reprises bornées
+        //     des méthodes idempotentes, disjoncteur par origine dont l'état vit dans
+        //     Redis. Ses transitions partent en événements PSR-14 (CircuitStateChanged)
+        //     et en métriques (/waffle-metrics) : il lui faut le dispatcher et le
+        //     registre, d'où sa place ici. Les identifiants restent sous les reprises,
+        //     réappliqués à chaque tentative.
+        HttpClientFactory::register(
+            $container,
+            $config,
+            $httpClient,
+            $authenticatedClient,
+            new CircuitObservers($eventDispatcher, $metricsRegistry, $kernelLogger),
+        );
+
+        // 6-reactive, 6-async, DIAG-03 : les listeners de fin de requête.
+        self::registerFinishRequestListeners($container, $listenerProvider, $kernelLogger, $connectionTracker);
+
+        // 6a. Câblage découplé du trio terminal (Beta 2 — Phase 4).
+        // La factory ne construit plus les services à la main : elle déclare des
+        // définitions dans le Container, et AbstractKernel::handle() les résout
+        // à la volée via le standard PSR-11 (Container::build() invoque chaque
+        // Closure avec lui-même en argument, cf. container/src/Container.php).
+        // Le dispatcher d'événements est capturé dans la closure pour rester
+        // injecté sans dépendre d'un slot supplémentaire dans le conteneur.
+        self::registerTerminalHandlers($container, $eventDispatcher);
+
+        // 8. Le routeur et l'application derrière lui (mountApplication()).
+        self::mountApplication($assembly, $stack, $secureContainer, $cache, $connectionPool);
+
+        // 9. Construction du Kernel par injection de constructeur (ARCH-03) : tous les
+        //    collaborateurs requis sont prêts (config, conteneur sécurisé, sécurité,
+        //    pile de middlewares, dispatcher) — plus de setters ni d'objet à moitié construit.
+        $kernel = new Kernel(
+            config: $config,
+            container: $secureContainer,
+            security: $security,
+            middlewareStack: $stack,
+            logger: $kernelLogger,
+        );
+        // L'event dispatcher est le SEUL collaborateur optionnel (les hooks de cycle
+        // de vie sont inertes sans lui) — câblé via le setter dédié au boot (ARCH-03).
+        $kernel->setEventDispatcher($eventDispatcher);
+
+        return $kernel;
+    }
+
+    /**
+     * Le registre de connexions (dev), les factories PSR-17 et le traceur, enregistrés
+     * dans le conteneur.
+     */
+    private static function registerHttpKit(
+        Container $container,
+        ?ConnectionTracker $connectionTracker,
+        bool $debug,
+    ): HttpKit {
         // Tracer enregistré comme service partagé ⇒ vidé à chaque boucle worker par
         // Container::reset() (ResettableInterface), jamais propagé entre requêtes.
         if ($connectionTracker !== null) {
@@ -164,9 +271,7 @@ final class AppKernelFactory
 
         // Enregistrement de la factory PSR-17 (requise par les contrôleurs ET l'ErrorHandler).
         $responseFactory = new ResponseFactory();
-        if (class_exists(ResponseFactory::class)) {
-            $container->set(ResponseFactoryInterface::class, $responseFactory);
-        }
+        $container->set(ResponseFactoryInterface::class, $responseFactory);
 
         // Enregistrement de la factory PSR-17 (requise par le client HTTP).
         $streamFactory = new StreamFactory($connectionTracker);
@@ -187,126 +292,111 @@ final class AppKernelFactory
         // par le client HTTP + le TracingMiddleware (une seule trace de bout en bout).
         // [DXP-01] En debug, le traceur compte aussi les requêtes en base (ProfilerFactory).
         $tracer = ProfilerFactory::tracer(new NullTracer(), $debug);
-        $tracePropagator = new NullTextMapPropagator();
         $container->set(TracerInterface::class, $tracer);
+
+        return new HttpKit($responseFactory, $streamFactory, $tracer, new NullTextMapPropagator());
+    }
+
+    /**
+     * 2-3. Le registre d'environnement, la configuration, les hôtes de confiance et
+     * le gestionnaire CSRF.
+     */
+    private static function loadSettings(Container $container, string $env, bool $debug): KernelSettings
+    {
+        /** @var string $root */
+        $root = APP_ROOT;
 
         // 2. Construction du registre d'environnement à partir des fichiers .env
         //    et de l'environnement processus (durcissement Beta-1 : DotEnv ne mute
         //    plus l'environnement PHP global ; on le fusionne ici avec l'env vivant
         //    du processus. L'env processus l'emporte en cas de conflit, ce qui
         //    permet aux valeurs Docker/K8s d'écraser les défauts du .env).
-        $processEnv = getenv();
-        $envRegistry = array_merge(new DotEnv($root)->load(), $processEnv);
+        $envRegistry = array_merge(new DotEnv($root)->load(), getenv());
 
-        // 3. Instanciation de la Config concrète (paquet waffle-commons/config).
-        // FIX-01 (Beta6 audit) : une config malformée ne doit pas traverser le
-        // boot du kernel sans être rattrapée — l'ErrorHandlerMiddleware n'existe
-        // pas encore à ce stade du pipeline. On retente avec Failsafe::ENABLED
-        // (défauts minimaux sûrs) pour que le boot aboutisse et que l'app puisse
-        // au moins démarrer et journaliser le vrai problème, plutôt que le worker
-        // ne meure sur une exception non gérée.
-        try {
-            $config = new Config(configDir: $rootConfig, environment: $env, env: $envRegistry);
-        } catch (InvalidConfigurationException $e) {
-            // FAIL CLOSED IN PRODUCTION. Failsafe::ENABLED discards the ENTIRE
-            // configuration, which includes `trusted_hosts`, the CORS allow-list,
-            // the SecureContainer level and the CSRF/auth secrets — so booting a
-            // production worker on defaults after a malformed YAML would silently
-            // run a security-degraded application. That also re-opens exactly what
-            // FIX-01 #12 closed when it stopped YamlParser swallowing this error.
-            // Outside production the fallback stays: a developer wants the app to
-            // start and tell them what is wrong, not a dead worker.
-            new StreamLogger(channel: LogChannel::CORE)->critical('Configuration failed to load.', [
-                'exception' => $e->getMessage(),
-                'env' => $env,
-            ]);
-
-            if ($env === Constant::ENV_PROD) {
-                throw new RuntimeException(
-                    'Configuration invalide en production : le démarrage est refusé (fail-closed). '
-                    . 'Corrigez config/app.yaml — un repli sur les défauts désactiverait les hôtes de '
-                    . 'confiance, la liste blanche CORS et le niveau de sécurité du SecureContainer.',
-                    previous: $e,
-                );
-            }
-
-            $config = new Config(
-                configDir: $rootConfig,
-                environment: $env,
-                failsafe: Failsafe::ENABLED,
-                env: $envRegistry,
-            );
-        }
+        // 3. Instanciation de la Config concrète (paquet waffle-commons/config), avec
+        //    son repli fail-closed (loadConfig()).
+        $config = self::loadConfig($env, $root . DIRECTORY_SEPARATOR . APP_CONFIG, $envRegistry);
         // Exposée dans le conteneur pour l'injection dans les contrôleurs
         // (ex. AuthDemoController) via le résolveur d'arguments PSR-11.
         $container->set(ConfigInterface::class, $config);
-        // STAB-01 (Beta-1) : plus de GlobalsFactory statique — WaffleRuntime construit
-        // sa propre instance par processus. L'enforcement des hôtes de confiance vit
-        // dans TrustedHostMiddleware (RFC-003 §3.2).
-        /** @var list<string> $trustedHosts */
-        $trustedHosts = $config->getArray(key: 'waffle.trusted_hosts') ?? [];
-        // Surcharge par l'environnement : TRUSTED_HOSTS (liste d'hôtes séparés
-        // par des virgules) permet à l'orchestrateur (Docker/K8s, harnais de
-        // bench) de piloter l'allow-list sans toucher app.yaml — même flux que
-        // les autres valeurs pilotées par l'env (le registre .env + process,
-        // où le process l'emporte). Absente ou vide ⇒ défaut app.yaml préservé.
-        $trustedHostsOverride = $envRegistry['TRUSTED_HOSTS'] ?? null;
-        if (is_string($trustedHostsOverride) && mb_trim($trustedHostsOverride) !== '') {
-            $trustedHosts = array_values(array_filter(
-                array_map(mb_trim(...), explode(',', $trustedHostsOverride)),
-                static fn(string $host): bool => $host !== '',
-            ));
-        }
 
         // SEC-01 (Beta-1, option C) : gestionnaire CSRF sans état, basé sur un HMAC
         // lié à un SID anonyme par navigateur. La clé est WAFFLE_CSRF_SECRET, ou à
         // défaut dérive d'APP_SECRET (SecretFactory::csrf()) ; sans l'un ni l'autre,
         // la production refuse de démarrer.
-        $csrfTokenManager = new CsrfTokenManager(secret: SecretFactory::csrf($config, $env));
-        $container->set(CsrfTokenManagerInterface::class, $csrfTokenManager);
+        $container->set(
+            CsrfTokenManagerInterface::class,
+            new CsrfTokenManager(secret: SecretFactory::csrf($config, $env, self::securityLogger())),
+        );
 
-        // Client HTTP PSR-18 brut (paquet waffle-commons/http-client). Il n'est
-        // PAS enregistré tel quel : il sert de transport au décorateur
-        // AuthenticatedSettlingClient du pont d'authentification (RFC-021 §4.7),
-        // puis les deux sont enveloppés des décorateurs de résilience (étape 6-net)
-        // et enregistrés sous ClientInterface et ConcurrentClientInterface — ainsi
-        // tout consommateur hérite des reprises, du disjoncteur et de la propagation
-        // d'assertion sortante. Durci SEC-02 : un SsrfGuard résout et épingle chaque hôte sortant
+        // STAB-01 (Beta-1) : plus de GlobalsFactory statique — WaffleRuntime construit
+        // sa propre instance par processus. L'enforcement des hôtes de confiance vit
+        // dans TrustedHostMiddleware (RFC-003 §3.2).
+        return new KernelSettings($env, $debug, $root, $config, self::trustedHosts($config, $envRegistry));
+    }
+
+    /**
+     * Client HTTP PSR-18 brut (paquet waffle-commons/http-client). Il n'est PAS
+     * enregistré tel quel : il sert de transport au décorateur
+     * AuthenticatedSettlingClient du pont d'authentification (RFC-021 §4.7), puis
+     * les deux sont enveloppés des décorateurs de résilience (étape 6-net) et
+     * enregistrés sous ClientInterface et ConcurrentClientInterface — ainsi tout
+     * consommateur hérite des reprises, du disjoncteur et de la propagation
+     * d'assertion sortante.
+     */
+    private static function buildHttpClient(Container $container, Config $config, HttpKit $http): Client
+    {
+        // Durci SEC-02 : un SsrfGuard résout et épingle chaque hôte sortant
         // (CURLOPT_RESOLVE anti-rebinding) et refuse toute adresse privée /
         // loopback / réservée. `waffle.security.ssrf.allowed_hosts` exempte les
         // backends internes de confiance (noms exacts ou CIDR ; vide ⇒ strict).
-        /** @var list<string> $ssrfAllowedHosts */
-        $ssrfAllowedHosts = $config->getArray(key: 'waffle.security.ssrf.allowed_hosts') ?? [];
-        // Le traceur + le propagateur W3C sont passés au client : chaque requête
-        // sortante porte alors le `traceparent` de la trace active (no-op par défaut ;
-        // actif dès que le pont OTel est branché). SEC-02 SSRF reste en amont.
-        // Les délais de transfert (NET-02) viennent de `waffle.http_client.resilience.*` :
-        // jamais infinis, bornés par le contrat TimeoutPolicy.
-        $httpClient = new Client(
-            $responseFactory,
-            $streamFactory,
-            new SsrfGuard(allowedHosts: $ssrfAllowedHosts),
-            $tracer,
-            $tracePropagator,
-        )->withTimeouts(HttpClientFactory::timeouts($config));
+        $ssrfAllowedHosts = ConfigList::strings($config, 'waffle.security.ssrf.allowed_hosts');
+
         // ASYNC-02 : le même client implémente ConcurrentClientInterface (fan-out
         // sortant en parallèle), exposé sous ce contrat à l'étape 6-net pour que les
         // consommateurs (ConcurrentDemoController) en dépendent sans le concret ;
         // une RequestFactory PSR-17 est fournie pour construire le lot de requêtes.
         $container->set(RequestFactoryInterface::class, new RequestFactory());
 
-        // 3-bis. Pont d'Authentification Universel (RFC-021, paquet waffle-commons/auth) :
-        // schémas entrants, câblés dans une fabrique dédiée. Le secret est résolu ici
-        // une seule fois : il sert aussi à la propagation sortante (étape 4-bis).
-        $authSecret = SecretFactory::auth($config, $env);
-        $authBridge = self::wireUniversalAuthBridge($container, $config, $authSecret);
+        // Le traceur + le propagateur W3C sont passés au client : chaque requête
+        // sortante porte alors le `traceparent` de la trace active (no-op par défaut ;
+        // actif dès que le pont OTel est branché). SEC-02 SSRF reste en amont.
+        // Les délais de transfert (NET-02) viennent de `waffle.http_client.resilience.*` :
+        // jamais infinis, bornés par le contrat TimeoutPolicy.
+        return new Client(
+            $http->responseFactory,
+            $http->streamFactory,
+            new SsrfGuard(allowedHosts: $ssrfAllowedHosts),
+            $http->tracer,
+            $http->propagator,
+        )->withTimeouts(HttpClientFactory::timeouts($config));
+    }
 
-        // 3. Instanciation de Security (paquet waffle-commons/security).
-        $security = new Security($config);
+    /**
+     * Le SecurityContext enregistré par le pont d'authentification.
+     *
+     * @throws RuntimeException Le pont ne l'a pas enregistré.
+     */
+    private static function securityContext(Container $container): SecurityContextInterface
+    {
+        $securityContext = $container->get(SecurityContextInterface::class);
+        if (!$securityContext instanceof SecurityContextInterface) {
+            throw new RuntimeException('Le contexte de sécurité manque au conteneur.');
+        }
 
-        // 4. Décoration du container par le SecureContainer. Le SecurityContext
-        // (alimenté par le pont d'authentification ci-dessus) est injecté pour que
-        // les voters #[Voter] reçoivent l'identité authentifiée (AUTHZ-01).
+        return $securityContext;
+    }
+
+    /**
+     * 4. Décoration du container par le SecureContainer. Le SecurityContext
+     * (alimenté par le pont d'authentification) est injecté pour que les voters
+     * #[Voter] reçoivent l'identité authentifiée (AUTHZ-01).
+     */
+    private static function secureContainer(
+        Container $container,
+        Security $security,
+        SecurityContextInterface $securityContext,
+    ): SecureContainer {
         // SEC-05 : le SecureContainer accepte un SubjectResolverInterface optionnel
         // (résolution paresseuse, conditionnée aux voters, fail-closed). Le squelette
         // ne câble AUCUN résolveur par défaut : vos voters reçoivent la requête
@@ -314,178 +404,65 @@ final class AppKernelFactory
         // hydrate une entité métier (voir l'exemple commenté ci-dessous et
         // `App\Security\RouteParamSubjectResolver`).
         //     subjectResolver: new \App\Security\RouteParamSubjectResolver(),
-        /** @var SecurityContextInterface $securityContext */
-        $securityContext = $container->get(SecurityContextInterface::class);
-        $secureContainer = new SecureContainer($container, $security, $securityContext);
+        return new SecureContainer($container, $security, $securityContext);
+    }
 
-        // 4-bis. Propagation sortante (RFC-021 §4.7) : le client PSR-18 est décoré —
-        // toute requête vers un hôte de `waffle.auth.assert_hosts` porte l'assertion
-        // signée quand une identité est active. La variante « settling » garde un lot
-        // concurrent sous les décorateurs de résilience (RFC-024 §3.3).
-        $authenticatedClient = self::buildAuthenticatedClient($config, $securityContext, $authSecret, $httpClient);
-
-        // 5. Instanciation des middlewares du pipeline.
+    /**
+     * 5. La pile de middlewares, avec la gestion d'erreurs à l'extérieur.
+     */
+    private static function newStack(HttpKit $http, bool $debug): MiddlewareStack
+    {
         $stack = new MiddlewareStack();
 
         // On crée le renderer et le middleware d'erreur.
         // Il doit être PREPEND-é pour capter les erreurs de tous les middlewares
         // suivants (Routing, Security, Dispatcher).
-        $errorRenderer = new JsonErrorRenderer($responseFactory, $debug);
-        $errorLogger = new StreamLogger();
-        $errorHandler = new ErrorHandlerMiddleware(renderer: $errorRenderer, logger: $errorLogger);
+        $errorRenderer = new JsonErrorRenderer($http->responseFactory, $debug);
+        $errorHandler = new ErrorHandlerMiddleware(renderer: $errorRenderer, logger: LoggerFactory::create());
 
         $stack->prepend(middleware: $errorHandler);
         // [DXP-01] En-têtes du profileur, en debug seulement, devant le gestionnaire d'erreurs.
-        ProfilerFactory::register($stack, $tracer, $debug);
+        ProfilerFactory::register($stack, $http->tracer, $debug);
+        // En-têtes sécurisés, le plus à l'extérieur : les réponses que bâtit le
+        // gestionnaire d'erreurs (400 d'hôte, 401, 404, 429, 500…) les portent aussi.
+        $stack->prepend(middleware: new SecureHeadersMiddleware());
 
-        // 5t. Télémétrie (AXE 5 / OBS-02) — endpoint /waffle-metrics + métriques de
-        //     requête. Compteurs en mémoire partagée APCu (jamais sur le tas worker) ;
-        //     repli no-op (NullMetricsRegistry) sans APCu. Placé tôt : /waffle-metrics
-        //     court-circuite avant le pipeline applicatif et applique sa propre sécurité
-        //     fail-closed — localhost (127.0.0.1 / ::1) uniquement par défaut ; passez un
-        //     bearer token au MetricsMiddleware pour autoriser un scrape distant. Le
-        //     TracingMiddleware ouvre le span serveur racine (extraction du `traceparent`
-        //     entrant) et compte requêtes + durées (no-op tant que le tracer est le NullTracer).
-        $metricsRegistry = ApcuMetricStore::isAvailable()
-            ? new MetricsRegistry(new ApcuMetricStore())
-            : new NullMetricsRegistry();
-        $container->set(MetricsRegistryInterface::class, $metricsRegistry);
+        return $stack;
+    }
 
-        // 5u. Cache PSR-16 (RFC-013), pool de connexions + migration runner (RFC-022).
-        //     Construits dès ici, et non plus après le dispatcher : les sondes de
-        //     disponibilité (5w) en ont besoin, et ils ne dépendent que de la
-        //     configuration et du traceur de connexions.
-        $connectionPool = self::buildConnectionPool($config, $connectionTracker);
-        $rawCache = self::registerDataServices($container, $root, $config, $connectionPool, $connectionTracker);
-
-        // 5v. AXE 5 / OBS-02 : décorateur cache-hit-ratio — enveloppe le cache partagé
-        //     pour alimenter `waffle_cache_hits_total` / `_misses_total` dans le registre
-        //     APCu (jamais sur le tas worker), exposés via /waffle-metrics. Réenregistré
-        //     dans le conteneur : Router et tout consommateur reçoivent la version mesurée.
-        $cache = new MeteredCache($rawCache, $metricsRegistry);
-        $container->set(CacheInterface::class, $cache);
-
-        $collectors = [new MemoryCollector(), new GcCollector(), new PoolUtilizationCollector()];
-        if ($metricsRegistry instanceof MetricsCollectorInterface) {
-            $collectors[] = $metricsRegistry;
-        }
-
-        $stack->add(
-            middleware: new MetricsMiddleware(
-                new PrometheusExporter($collectors),
-                $responseFactory,
-                $streamFactory,
-                null,
-                ['127.0.0.1', '::1'],
-            ),
-        );
-
-        // 5w. Sondes d'orchestrateur (OPS-01, RFC-023) — /healthz (vivacité) et /readyz
-        //     (disponibilité). Avant le traçage : sondées toutes les quelques secondes,
-        //     elles n'ouvrent pas de span et ne gonflent pas les métriques de requêtes ;
-        //     elles exportent leurs propres durées. Avant TrustedHost : la sonde kubelet
-        //     porte l'IP du pod en Host (RFC-023 §5.2). Le rapport détaillé suit la règle
-        //     d'accès de /waffle-metrics : localhost uniquement, ou un bearer token.
-        $stack->add(
-            middleware: new ProbeMiddleware(
-                self::buildReadinessProbe($config, $connectionPool, $rawCache, $metricsRegistry),
-                $responseFactory,
-                $streamFactory,
-                null,
-                ['127.0.0.1', '::1'],
-            ),
-        );
-        $stack->add(middleware: new TracingMiddleware($tracer, $metricsRegistry, $tracePropagator));
-
-        // 5a. Allow-list des hôtes — première barrière exécutable du pipeline,
-        // alimentée par `waffle.trusted_hosts` (app.yaml). L'ErrorHandler reste
-        // « prepend »-é au-dessus, à dessein : il transforme un rejet d'hôte
-        // malformé en réponse JSON 400 propre plutôt qu'en erreur fatale.
-        // Ordre canonique Beta-3 : ErrorHandler → TrustedHost → AnonymousSession →
-        // Authentication → Routing → Csrf → Security → SecureHeaders → Dispatcher.
-        $stack->add(middleware: new TrustedHostMiddleware($trustedHosts));
-
-        // 5a-cors. CORS fail-closed (SEC-04) — doit précéder le routage pour
-        // répondre au pré-vol OPTIONS avant le court-circuit OPTIONS du routeur.
-        // Liste blanche d'origines vide par défaut ⇒ toute requête cross-origin
-        // est refusée. Renseignez `waffle.security.cors.allowed_origins` (app.yaml).
-        /** @var list<string> $corsOrigins */
-        $corsOrigins = $config->getArray(key: 'waffle.security.cors.allowed_origins') ?? [];
-        $stack->add(middleware: new CorsMiddleware(new CorsPolicy(allowedOrigins: $corsOrigins), $responseFactory));
-
-        // 5a-bis. SID anonyme par navigateur. Doit s'exécuter avant Csrf pour que
-        // l'attribut SID soit déjà alimenté lors du binding HMAC (SEC-01). Le
-        // SecurityContext est injecté pour la ROTATION du SID à l'authentification
-        // (SEC-01 fixation de session) : un SID présenté avant login est régénéré.
-        // ($securityContext est déjà résolu plus haut pour le SecureContainer.)
-        $stack->add(middleware: new AnonymousSessionMiddleware($securityContext));
-
-        // Journal du canal SECURITY, partagé par AuthenticationMiddleware,
-        // CsrfMiddleware et SecurityMiddleware — les trois échecs d'autorisation
-        // convergent vers la même piste d'audit (IP + raison), au lieu de finir
-        // en CRITICAL non différencié sur le canal générique app.
-        $secureLogger = new StreamLogger(channel: LogChannel::SECURITY);
-
-        // 5a-ter. Pont d'Authentification Universel (RFC-021 §3.2) : authentifie
-        // la requête entrante (assertion de passerelle / Bearer JWT), alimente le
-        // SecurityContext et publie l'identité vérifiée en attribut
-        // `_auth_identity`. Identifiants invalides ⇒ 401/403 fail-closed (rendus
-        // par l'ErrorHandler) ; identifiants absents ⇒ requête anonyme (l'ABAC
-        // du composant security garde la décision d'accès).
-        $stack->add(middleware: new AuthenticationMiddleware($authBridge, $secureLogger));
-
-        // 5a-ratelimit. Limitation de débit (NET-01) : après l'authentification, pour
-        // compter par sujet quand il est connu, par IP cliente sinon. Désactivable.
-        // Une panne de Redis compte dans waffle_ratelimit_storage_errors_total (/waffle-metrics).
-        $rateLimit = RateLimitFactory::middleware(
-            $config,
-            $securityContext,
-            $responseFactory,
-            $secureLogger,
-            $metricsRegistry,
-        );
-        if ($rateLimit !== null) {
-            $stack->add(middleware: $rateLimit);
-        }
-
-        // 5b. Mise en place du dispatcher d'événements.
+    /**
+     * 5b. Le fournisseur de listeners et l'auto-découverte du dossier EventListener,
+     * résolu sous la racine de l'application comme controllers et services : un
+     * chemin relatif laissé tel quel dépendrait du répertoire courant du worker.
+     */
+    private static function discoverListeners(KernelSettings $settings): ListenerProvider
+    {
         $listenerProvider = new ListenerProvider();
-        $eventDispatcher = new EventDispatcher($listenerProvider);
-
-        // Auto-découverte des listeners dans le dossier EventListener, résolu sous la
-        // racine de l'application comme controllers et services : un chemin relatif
-        // laissé tel quel dépendrait du répertoire courant du worker.
-        $eventListenersPath = $config->getString('waffle.paths.event_listeners');
+        $eventListenersPath = $settings->config->getString('waffle.paths.event_listeners');
         if (is_string($eventListenersPath)) {
-            EventListenerDiscovery::discover($listenerProvider, $root . DIRECTORY_SEPARATOR . $eventListenersPath);
+            EventListenerDiscovery::discover(
+                $listenerProvider,
+                $settings->root . DIRECTORY_SEPARATOR . $eventListenersPath,
+            );
         }
 
-        // 6. Logger du kernel. Le kernel lui-même est construit plus bas (étape 9),
-        //    une fois tous ses collaborateurs prêts — injection par constructeur (ARCH-03).
-        $kernelLogger = new StreamLogger(channel: LogChannel::CORE);
+        return $listenerProvider;
+    }
 
-        // 6-net. Résilience sortante (NET-02/03, RFC-024 §3.3) : les clients sortants
-        //     enregistrés sont RetryingClient(CircuitBreakerClient(…)) — reprises bornées
-        //     des méthodes idempotentes, disjoncteur par origine dont l'état vit dans
-        //     Redis. Ses transitions partent en événements PSR-14 (CircuitStateChanged)
-        //     et en métriques (/waffle-metrics) : il lui faut le dispatcher et le
-        //     registre, d'où sa place ici. Les identifiants restent sous les reprises,
-        //     réappliqués à chaque tentative.
-        HttpClientFactory::register(
-            $container,
-            $config,
-            $httpClient,
-            $authenticatedClient,
-            new CircuitObservers($eventDispatcher, $metricsRegistry, $kernelLogger),
-        );
-
-        // 6-reactive (REACTIVE-01) + 6-async (ASYNC-01) : services et flushs
-        // finish-request des axes temps réel et déferralisation, enregistrés AVANT
-        // le diagnostic de connexions pour que les flushs sensibles à la latence
-        // s'exécutent en premier. Les deux services sont les SEULS porteurs d'état
-        // à portée requête de ces axes : enregistrés dans le conteneur, ils sont
-        // vidés par Container::reset() à chaque boucle worker (ResettableInterface).
-        self::registerReactiveServices($container, $listenerProvider, $kernelLogger);
+    /**
+     * 6-async (ASYNC-01) : service et flush finish-request de la déferralisation,
+     * enregistrés AVANT le diagnostic de connexions pour que le flush s'exécute en
+     * premier. Le runner est le SEUL porteur d'état à portée requête de cet axe :
+     * enregistré dans le conteneur, il est vidé par Container::reset() à chaque
+     * boucle worker (ResettableInterface).
+     */
+    private static function registerFinishRequestListeners(
+        Container $container,
+        ListenerProvider $listenerProvider,
+        LoggerInterface $kernelLogger,
+        ?ConnectionTracker $connectionTracker,
+    ): void {
+        self::registerDeferredTasks($container, $listenerProvider, $kernelLogger);
 
         // DIAG-03 (dev) : alerte de fin de requête sur les connexions non libérées.
         // Sur TerminateEvent (après émission de la réponse), le listener inspecte le
@@ -497,69 +474,287 @@ final class AppKernelFactory
                 new OrphanedConnectionListener($connectionTracker, $kernelLogger),
             );
         }
+    }
 
-        // 6a. Câblage découplé du trio terminal (Beta 2 — Phase 4).
-        // La factory ne construit plus les services à la main : elle déclare des
-        // définitions dans le Container, et AbstractKernel::handle() les résout
-        // à la volée via le standard PSR-11 (Container::build() invoque chaque
-        // Closure avec lui-même en argument, cf. container/src/Container.php).
-        // Le dispatcher d'événements est capturé dans la closure pour rester
-        // injecté sans dépendre d'un slot supplémentaire dans le conteneur.
-        self::registerTerminalHandlers($container, $eventDispatcher);
+    /**
+     * La configuration (paquet waffle-commons/config). FIX-01 (Beta6 audit) : une
+     * config malformée ne doit pas traverser le boot du kernel sans être rattrapée.
+     *
+     * @param array<string, string> $envRegistry
+     *
+     * @throws RuntimeException Une configuration invalide en production.
+     */
+    private static function loadConfig(string $env, string $rootConfig, array $envRegistry): Config
+    {
+        // FIX-01 (Beta6 audit) : une config malformée ne doit pas traverser le
+        // boot du kernel sans être rattrapée — l'ErrorHandlerMiddleware n'existe
+        // pas encore à ce stade du pipeline. On retente avec Failsafe::ENABLED
+        // (défauts minimaux sûrs) pour que le boot aboutisse et que l'app puisse
+        // au moins démarrer et journaliser le vrai problème, plutôt que le worker
+        // ne meure sur une exception non gérée.
+        try {
+            return new Config(configDir: $rootConfig, environment: $env, env: $envRegistry);
+        } catch (InvalidConfigurationException $e) {
+            // FAIL CLOSED IN PRODUCTION. Failsafe::ENABLED discards the ENTIRE
+            // configuration, which includes `trusted_hosts`, the CORS allow-list,
+            // the SecureContainer level and the CSRF/auth secrets — so booting a
+            // production worker on defaults after a malformed YAML would silently
+            // run a security-degraded application. That also re-opens exactly what
+            // FIX-01 #12 closed when it stopped YamlParser swallowing this error.
+            // Outside production the fallback stays: a developer wants the app to
+            // start and tell them what is wrong, not a dead worker.
+            LoggerFactory::create(LogChannel::CORE)->critical('Configuration failed to load.', [
+                'exception' => $e->getMessage(),
+                'env' => $env,
+            ]);
 
-        // 8. Instanciation et démarrage du Router.
-        $controllersPath = $config->getString(key: 'waffle.paths.controllers');
-        if (is_string($controllersPath)) {
-            // Router instancié avec le cache PSR-16 partagé.
-            $router = new Router($root . DIRECTORY_SEPARATOR . $controllersPath, $cache);
-            $router->boot(container: $secureContainer);
+            if (SecretFactory::isProduction($env)) {
+                throw new RuntimeException(
+                    'Configuration invalide en production : le démarrage est refusé (fail-closed). '
+                    . 'Corrigez config/app.yaml — un repli sur les défauts désactiverait les hôtes de '
+                    . 'confiance, la liste blanche CORS et le niveau de sécurité du SecureContainer.',
+                    previous: $e,
+                );
+            }
 
-            // Création du middleware de pont et ajout dans le stack.
-            // Il relie le Router au pipeline.
-            $routingMiddleware = new CoreRoutingMiddleware($router, $responseFactory);
-            // Il relie le SecureMiddleware au pipeline. SEC-05 : la résolution du
-            // sujet de décision vit désormais DANS le SecureContainer (injectée à
-            // sa construction, paresseuse et conditionnée aux voters) — la
-            // middleware se contente de déclencher l'analyse et de journaliser
-            // les refus, y compris un échec fail-closed du résolveur.
-            $secureMiddleware = new SecurityMiddleware(secureContainer: $secureContainer, logger: $secureLogger);
-            // [API-01] Documentation de développement (/_docs), en debug seulement, juste avant le routage.
-            ApiDocsFactory::register($stack, $router, $responseFactory, $streamFactory, $debug);
-            $stack->add(middleware: $routingMiddleware);
-            // Le CsrfMiddleware doit s'exécuter après Routing (il lit `_classname`
-            // et `_method` pour repérer #[RequiresCsrfToken]) et avant Security.
-            $stack->add(middleware: new CsrfMiddleware($csrfTokenManager, $secureLogger));
-            $stack->add(middleware: $secureMiddleware);
+            return new Config(
+                configDir: $rootConfig,
+                environment: $env,
+                failsafe: Failsafe::ENABLED,
+                env: $envRegistry,
+            );
+        }
+    }
 
-            // DBAL-02 : isolation transactionnelle failsafe. APRÈS Security, AVANT
-            // le dispatcher terminal : chaque requête d'écriture (POST/PUT/PATCH/
-            // DELETE) est enveloppée dans UNE transaction sur une connexion épinglée
-            // (affinité DBAL-01) ; commit au retour normal, rollback sur toute
-            // exception non rattrapée — aucune écriture demi-appliquée ni verrou
-            // fuité d'une itération worker à la suivante.
-            /** @var RelationalConnectionPoolInterface $pool */
-            $pool = $container->get(RelationalConnectionPoolInterface::class);
-            $stack->add(middleware: new TransactionIsolationMiddleware($pool));
-
-            // Middleware d'en-têtes sécurisés.
-            $stack->add(middleware: new SecureHeadersMiddleware());
+    /**
+     * Les hôtes de confiance : `waffle.trusted_hosts`, ou la surcharge TRUSTED_HOSTS.
+     *
+     * @param array<string, string> $envRegistry
+     *
+     * @return list<string>
+     */
+    private static function trustedHosts(Config $config, array $envRegistry): array
+    {
+        // Surcharge par l'environnement : TRUSTED_HOSTS (liste d'hôtes séparés
+        // par des virgules) permet à l'orchestrateur (Docker/K8s, harnais de
+        // bench) de piloter l'allow-list sans toucher app.yaml — même flux que
+        // les autres valeurs pilotées par l'env (le registre .env + process,
+        // où le process l'emporte). Absente ou vide ⇒ défaut app.yaml préservé.
+        $trustedHostsOverride = $envRegistry['TRUSTED_HOSTS'] ?? null;
+        if (!is_string($trustedHostsOverride) || mb_trim($trustedHostsOverride) === '') {
+            return ConfigList::strings($config, 'waffle.trusted_hosts');
         }
 
-        // 9. Construction du Kernel par injection de constructeur (ARCH-03) : tous les
-        //    collaborateurs requis sont prêts (config, conteneur sécurisé, sécurité,
-        //    pile de middlewares, dispatcher) — plus de setters ni d'objet à moitié construit.
-        $kernel = new Kernel(
-            config: $config,
-            container: $secureContainer,
-            security: $security,
-            middlewareStack: $stack,
-            logger: $kernelLogger,
-        );
-        // L'event dispatcher est le SEUL collaborateur optionnel (les hooks de cycle
-        // de vie sont inertes sans lui) — câblé via le setter dédié au boot (ARCH-03).
-        $kernel->setEventDispatcher($eventDispatcher);
+        return array_values(array_filter(
+            array_map(mb_trim(...), explode(',', $trustedHostsOverride)),
+            static fn(string $host): bool => $host !== '',
+        ));
+    }
 
-        return $kernel;
+    /**
+     * 5t–5w. `/waffle-metrics`, le seau de `/readyz`, les sondes puis le traçage.
+     */
+    private static function mountObservability(
+        KernelAssembly $a,
+        MiddlewareStack $stack,
+        PDOConnectionPool $pool,
+        CacheInterface $rawCache,
+        ?ApcuMetricStore $metricStore,
+    ): void {
+        // Le magasin APCu est exporté comme collecteur : `waffle_metrics_series_dropped_total`.
+        $stack->add(middleware: MetricsFactory::middleware(
+            $a->settings->config,
+            $a->metrics,
+            $metricStore,
+            $a->http->responseFactory,
+            $a->http->streamFactory,
+        ));
+
+        $securityLogger = self::securityLogger();
+
+        // 5w-bis. Seau de /readyz (S-A02-09) : chaque sonde interroge la base, et
+        //     RFC-023 interdit d'en cacher le résultat ; compté par IP, juste devant les
+        //     sondes. Une panne de Redis le laisse toujours passer.
+        $probeRateLimit = RateLimitFactory::probes(
+            $a->settings->config,
+            $a->securityContext,
+            $a->http->responseFactory,
+            $securityLogger,
+            $a->metrics,
+        );
+        if ($probeRateLimit !== null) {
+            $stack->add(middleware: $probeRateLimit);
+        }
+
+        // 5w. Sondes d'orchestrateur (OPS-01, RFC-023) — /healthz (vivacité) et /readyz
+        //     (disponibilité). Avant le traçage : sondées toutes les quelques secondes,
+        //     elles n'ouvrent pas de span et ne gonflent pas les métriques de requêtes ;
+        //     elles exportent leurs propres durées. Avant TrustedHost : la sonde kubelet
+        //     porte l'IP du pod en Host (RFC-023 §5.2). Le rapport détaillé suit la règle
+        //     d'accès de /waffle-metrics.
+        $stack->add(middleware: MetricsFactory::probes(
+            $a->settings->config,
+            HealthFactory::readiness($a->settings->config, $pool, $rawCache, $a->metrics),
+            $a->http->responseFactory,
+            $a->http->streamFactory,
+        ));
+        $stack->add(middleware: new TracingMiddleware($a->http->tracer, $a->metrics, $a->http->propagator));
+    }
+
+    /**
+     * 5a. Les barrières devant l'application : hôte, CORS, SID anonyme, limiteur
+     * pré-authentification, pont d'authentification, limiteur post-authentification.
+     */
+    private static function mountEdge(
+        KernelAssembly $a,
+        MiddlewareStack $stack,
+        AuthenticationBridgeInterface $authBridge,
+    ): void {
+        $securityLogger = self::securityLogger();
+
+        // 5a. Allow-list des hôtes — première barrière exécutable du pipeline,
+        // alimentée par `waffle.trusted_hosts` (app.yaml). L'ErrorHandler reste
+        // « prepend »-é au-dessus, à dessein : il transforme un rejet d'hôte
+        // malformé en réponse JSON 400 propre plutôt qu'en erreur fatale.
+        // Ordre canonique : SecureHeaders → ErrorHandler → Metrics → RateLimit (sonde)
+        // → Probe → Tracing → TrustedHost → Cors → AnonymousSession → RateLimit
+        // (pré-auth) → Authentication → RateLimit → Routing → Csrf → Security →
+        // Transaction → Dispatcher. Hors développement, une liste vide refuse le
+        // démarrage (S-A02-03).
+        $stack->add(middleware: self::trustedHostMiddleware($a->settings->trustedHosts, $a->settings->env));
+
+        // 5a-cors. CORS fail-closed (SEC-04) — doit précéder le routage pour
+        // répondre au pré-vol OPTIONS avant le court-circuit OPTIONS du routeur.
+        // Liste blanche d'origines vide par défaut ⇒ toute requête cross-origin
+        // est refusée. Renseignez `waffle.security.cors.allowed_origins` (app.yaml).
+        $corsOrigins = ConfigList::strings($a->settings->config, 'waffle.security.cors.allowed_origins');
+        $stack->add(
+            middleware: new CorsMiddleware(new CorsPolicy(allowedOrigins: $corsOrigins), $a->http->responseFactory),
+        );
+
+        // 5a-bis. SID anonyme par navigateur. Doit s'exécuter avant Csrf pour que
+        // l'attribut SID soit déjà alimenté lors du binding HMAC (SEC-01). Le
+        // SecurityContext est injecté pour la ROTATION du SID à l'authentification
+        // (SEC-01 fixation de session) : un SID présenté avant login est régénéré.
+        // ($a->securityContext est déjà résolu plus haut pour le SecureContainer.)
+        // S-A02-08 : `waffle.security.cookie.secure` force l'attribut Secure du cookie,
+        // même derrière un proxy qui termine TLS (la requête y arrive en http). Hors
+        // développement, une valeur absente ou false refuse le démarrage.
+        $stack->add(middleware: self::anonymousSessionMiddleware(
+            $a->securityContext,
+            $a->settings->config,
+            $a->settings->env,
+        ));
+
+        // 5a-preauth. Limitation de débit pré-authentification : un identifiant refusé
+        // lève avant le limiteur post-authentification (5a-ratelimit), ce seau-ci
+        // compte donc chaque tentative par IP cliente, devinettes comprises.
+        $preAuthRateLimit = RateLimitFactory::preAuthentication(
+            $a->settings->config,
+            $a->securityContext,
+            $a->http->responseFactory,
+            $securityLogger,
+            $a->metrics,
+        );
+        if ($preAuthRateLimit !== null) {
+            $stack->add(middleware: $preAuthRateLimit);
+        }
+
+        // 5a-ter. Pont d'Authentification Universel (RFC-021 §3.2) : authentifie
+        // la requête entrante (assertion de passerelle / Bearer JWT), alimente le
+        // SecurityContext et publie l'identité vérifiée en attribut
+        // `_auth_identity`. Identifiants invalides ⇒ 401/403 fail-closed (rendus
+        // par l'ErrorHandler) ; identifiants absents ⇒ requête anonyme (l'ABAC
+        // du composant security garde la décision d'accès).
+        $stack->add(middleware: new AuthenticationMiddleware($authBridge, $securityLogger));
+
+        // 5a-ratelimit. Limitation de débit (NET-01) : après l'authentification, pour
+        // compter par sujet quand il est connu, par IP cliente sinon. Désactivable.
+        // Une panne de Redis compte dans waffle_ratelimit_storage_errors_total (/waffle-metrics).
+        $rateLimit = RateLimitFactory::middleware(
+            $a->settings->config,
+            $a->securityContext,
+            $a->http->responseFactory,
+            $securityLogger,
+            $a->metrics,
+        );
+        if ($rateLimit !== null) {
+            $stack->add(middleware: $rateLimit);
+        }
+    }
+
+    /**
+     * Le journal du canal SECURITY des limiteurs, d'AuthenticationMiddleware, de
+     * CsrfMiddleware et de SecurityMiddleware : les échecs d'autorisation convergent vers
+     * la même piste d'audit (IP + raison), au lieu de finir en CRITICAL non différencié
+     * sur le canal générique app. Sans état : une instance par étape de montage.
+     */
+    private static function securityLogger(): StreamLogger
+    {
+        return LoggerFactory::create(LogChannel::SECURITY);
+    }
+
+    /**
+     * 8. Le routeur, démarré sur le cache partagé, puis Routing → Csrf → Security →
+     * Transaction devant le dispatcher terminal.
+     */
+    private static function mountApplication(
+        KernelAssembly $a,
+        MiddlewareStack $stack,
+        SecureContainer $secureContainer,
+        CacheInterface $cache,
+        PDOConnectionPool $pool,
+    ): void {
+        $controllersPath = $a->settings->config->getString(key: 'waffle.paths.controllers');
+        if (!is_string($controllersPath)) {
+            return;
+        }
+
+        $securityLogger = self::securityLogger();
+        $csrfTokenManager = $a->container->get(CsrfTokenManagerInterface::class);
+        if (!$csrfTokenManager instanceof CsrfTokenManagerInterface) {
+            throw new RuntimeException('Le gestionnaire CSRF manque au conteneur.');
+        }
+
+        // Router instancié avec le cache PSR-16 partagé. Passkeys désactivées
+        // (`waffle.auth.webauthn.enabled: false`), ses routes WebAuthn sont retirées.
+        $router = WebAuthnFactory::router(
+            $a->settings->config,
+            new Router($a->settings->root . DIRECTORY_SEPARATOR . $controllersPath, $cache)->boot(
+                container: $secureContainer,
+            ),
+        );
+
+        // Création du middleware de pont et ajout dans le stack.
+        // Il relie le Router au pipeline.
+        $routingMiddleware = new CoreRoutingMiddleware($router, $a->http->responseFactory);
+        // Il relie le SecureMiddleware au pipeline. SEC-05 : la résolution du
+        // sujet de décision vit désormais DANS le SecureContainer (injectée à
+        // sa construction, paresseuse et conditionnée aux voters) — la
+        // middleware se contente de déclencher l'analyse et de journaliser
+        // les refus, y compris un échec fail-closed du résolveur.
+        $secureMiddleware = new SecurityMiddleware(secureContainer: $secureContainer, logger: $securityLogger);
+        // [API-01] Documentation de développement (/_docs), en debug seulement, juste avant le routage.
+        ApiDocsFactory::register(
+            $stack,
+            $router,
+            $a->http->responseFactory,
+            $a->http->streamFactory,
+            $a->settings->debug,
+        );
+        $stack->add(middleware: $routingMiddleware);
+        // Le CsrfMiddleware doit s'exécuter après Routing (il lit `_classname`
+        // et `_method` pour repérer #[RequiresCsrfToken]) et avant Security.
+        $stack->add(middleware: new CsrfMiddleware($csrfTokenManager, $securityLogger));
+        $stack->add(middleware: $secureMiddleware);
+
+        // DBAL-02 : isolation transactionnelle failsafe. APRÈS Security, AVANT
+        // le dispatcher terminal : chaque requête d'écriture (POST/PUT/PATCH/
+        // DELETE) est enveloppée dans UNE transaction sur une connexion épinglée
+        // (affinité DBAL-01) ; commit au retour normal, rollback sur toute
+        // exception non rattrapée — aucune écriture demi-appliquée ni verrou
+        // fuité d'une itération worker à la suivante.
+        $stack->add(middleware: new TransactionIsolationMiddleware($pool));
     }
 
     /**
@@ -575,7 +770,9 @@ final class AppKernelFactory
         $container->set(ReflectionServiceInterface::class, new ReflectionService());
         // Validateur injectable et mockable (DX-05) : enveloppe la façade statique Assert.
         $container->set(ValidatorInterface::class, new AssertValidator());
-        $container->set(ArgumentResolverInterface::class, static function (ContainerInterface $c): ArgumentResolverInterface {
+        $container->set(ArgumentResolverInterface::class, static function (
+            ContainerInterface $c,
+        ): ArgumentResolverInterface {
             /** @var ReflectionServiceInterface $reflection */
             $reflection = $c->get(ReflectionServiceInterface::class);
 
@@ -592,43 +789,26 @@ final class AppKernelFactory
     }
 
     /**
-     * Enregistre les services finish-request des axes temps réel (REACTIVE-01) et
-     * déferralisation (ASYNC-01), puis leurs flushs sur TerminateEvent.
-     *
-     * - Buffer de diffusion : enregistré sous BroadcastBufferInterface pour que les
-     *   write-hooks `#[Broadcast]` y déposent leurs mutations et que Container::reset()
-     *   le vide à chaque boucle worker (il implémente ResettableInterface).
-     * - Runner différé : enregistré sous TaskRunnerInterface (même contrat de reset).
-     * - Listeners TerminateEvent, dans l'ordre : diffusion SSE D'ABORD (poussée
-     *   sensible à la latence), puis drain des tâches différées (potentiellement
-     *   plus long).
+     * Enregistre le runner de tâches différées (ASYNC-01) sous TaskRunnerInterface
+     * (Container::reset() le vide à chaque boucle worker : il implémente
+     * ResettableInterface), puis son drain sur TerminateEvent.
      */
-    private static function registerReactiveServices(
+    private static function registerDeferredTasks(
         ContainerInterface $container,
         ListenerProvider $listenerProvider,
         LoggerInterface $logger,
     ): void {
-        // REACTIVE-01 : buffer à portée requête + transport SSE.
-        $buffer = new RequestBroadcastBuffer();
-        $container->set(BroadcastBufferInterface::class, $buffer);
-
-        // Sink SSE : écrit chaque trame sur la sortie standard (corps de réponse SSE
-        // sous FrankenPHP). Sans état — injectable pour pointer vers un hub/Mercure.
-        $transport = new SseBroadcastTransport(static function (string $frame): void {
-            fwrite(STDOUT, $frame);
-        });
-        $listenerProvider->addListener(TerminateEvent::class, new BroadcastFlushListener($buffer, $transport));
-
-        // ASYNC-01 : runner de tâches différées + drain finish-request (APRÈS la
-        // diffusion). Budget par défaut (64) ; logger pour l'isolation par tâche.
+        // ASYNC-01 : runner de tâches différées + drain finish-request. Budget par
+        // défaut (64) ; logger pour l'isolation par tâche.
         $runner = new DeferredTaskRunner(budget: DeferredTaskRunner::DEFAULT_BUDGET, logger: $logger);
         $container->set(TaskRunnerInterface::class, $runner);
         $listenerProvider->addListener(TerminateEvent::class, new DeferredTaskFlushListener($runner, $logger));
     }
 
     /**
-     * Enregistre le cache PSR-16, le pool de connexions et le migration runner ;
-     * retourne le cache (réutilisé par le routeur).
+     * Construit le cache PSR-16 et enregistre le pool de connexions et le migration
+     * runner ; retourne le cache brut. Le conteneur reçoit le cache une seule fois,
+     * mesuré (étape 5v) : c'est cette version que le routeur et les services lisent.
      */
     private static function registerDataServices(
         ContainerInterface $container,
@@ -638,7 +818,6 @@ final class AppKernelFactory
         ?ConnectionTrackerInterface $tracker = null,
     ): CacheInterface {
         $cache = self::buildCache($root, $config, $tracker);
-        $container->set(CacheInterface::class, $cache);
 
         $container->set(ConnectionPoolInterface::class, $connectionPool);
         // Contrat relationnel typé : les dépôts SQL s'injectent dessus pour un accès PDO typé.
@@ -653,40 +832,43 @@ final class AppKernelFactory
     }
 
     /**
-     * Sondes de disponibilité (OPS-01, RFC-023 §3.3) : le pool relationnel toujours ;
-     * le cache seulement s'il est adossé à Redis (un cache mémoire répondrait toujours
-     * « up »). Le cache reçu est le cache brut, pas le décorateur mesuré : une sonde
-     * toutes les quelques secondes fausserait le ratio hits/misses. Les noms listés
-     * dans `waffle.health.required` sont indispensables (RFC-023 §3.2).
+     * Le contrôle d'hôte (RFC-003 §3.2) : hors développement (`dev`, `test`), une liste
+     * vide refuse le démarrage au lieu d'accepter tous les hôtes (S-A02-03).
+     *
+     * @param list<string> $trustedHosts
+     *
+     * @throws \Waffle\Commons\Pipeline\Exception\InvalidTrustedHostsException Une liste vide hors développement.
      */
-    private static function buildReadinessProbe(
-        Config $config,
-        ConnectionPoolInterface $pool,
-        CacheInterface $cache,
-        MetricsRegistryInterface $metrics,
-    ): ReadinessProbe {
-        $checks = [new ConnectionPoolHealthCheck($pool)];
-        if ($config->getString('waffle.cache.adapter') === CacheConstant::BACKEND_REDIS) {
-            $checks[] = new CacheHealthCheck($cache);
-        }
-
-        $required = [];
-        foreach ($config->getArray(key: 'waffle.health.required') ?? [] as $name) {
-            if (!is_string($name)) {
-                continue;
-            }
-
-            $required[] = $name;
-        }
-
-        // OPS-02 (RFC-023 §5.1) : le hook preStop crée ce marqueur ; tant qu'il existe,
-        // /readyz répond 503 et PHP continue de servir le reste du trafic.
-        return new ReadinessProbe($checks, $required, $metrics, $config->getString(key: 'waffle.health.drain_marker'));
+    public static function trustedHostMiddleware(array $trustedHosts, string $env): TrustedHostMiddleware
+    {
+        return new TrustedHostMiddleware($trustedHosts, allowEmpty: !SecretFactory::isProduction($env));
     }
 
     /**
-     * FIX-01 #9 (Beta6 audit) : refuse de démarrer si `$env` vaut `prod` ET que
-     * `$debug` est actif. Ni `AppKernelFactory::create()` ni ses appelants
+     * Le SID anonyme (SEC-01) et son cookie : `waffle.security.cookie.secure` lui pose
+     * toujours l'attribut Secure. Hors développement (`dev`, `test`), une valeur absente
+     * ou false refuse le démarrage (S-A02-08) : derrière un proxy qui termine TLS, la
+     * requête arrive en http et le cookie partirait sans Secure.
+     *
+     * @throws InsecureSessionCookieException Une valeur absente ou false hors développement.
+     */
+    public static function anonymousSessionMiddleware(
+        SecurityContextInterface $securityContext,
+        ConfigInterface $config,
+        string $env,
+    ): AnonymousSessionMiddleware {
+        $secure = $config->getBool(self::SECURE_COOKIE_KEY) ?? false;
+        if (!$secure && SecretFactory::isProduction($env)) {
+            throw InsecureSessionCookieException::forKey(self::SECURE_COOKIE_KEY);
+        }
+
+        return new AnonymousSessionMiddleware($securityContext, $secure);
+    }
+
+    /**
+     * FIX-01 #9 (Beta6 audit) : refuse de démarrer si `$env` désigne la production
+     * (tout autre nom que `dev` et `test`, {@see SecretFactory::isProduction()}) ET
+     * que `$debug` est actif. Ni `AppKernelFactory::create()` ni ses appelants
      * (`public/index.php`) ne doivent JAMAIS laisser un déploiement réel tourner
      * avec le mode debug — c'est la fuite d'information la plus élémentaire qui
      * soit (stack traces, chemins de fichiers, requêtes SQL) rendue publique.
@@ -697,9 +879,9 @@ final class AppKernelFactory
      */
     private static function assertNotDebugInProduction(string $env, bool $debug): void
     {
-        if ($env === Constant::ENV_PROD && $debug === true) {
+        if ($debug && SecretFactory::isProduction($env)) {
             throw new RuntimeException(
-                'APP_DEBUG ne peut pas être actif lorsque APP_ENV=prod : les traces '
+                'APP_DEBUG ne peut être actif qu\'avec APP_ENV=dev ou test : les traces '
                 . 'd\'erreur détaillées exposeraient des informations internes en '
                 . 'production. Positionnez APP_DEBUG=false (ou 0) pour cet environnement.',
             );
@@ -723,14 +905,15 @@ final class AppKernelFactory
     private static function wireUniversalAuthBridge(
         Container $container,
         Config $config,
-        #[\SensitiveParameter]
-        string $authSecret,
+        AuthKeys $authKeys,
+        CacheInterface $cache,
+        string $env,
     ): AuthenticationBridgeInterface {
         $securityContext = new SecurityContext();
         $container->set(SecurityContextInterface::class, $securityContext);
 
         // Vérificateur des assertions entrantes (HMAC-SHA256, X-Wfl-Assert-User).
-        $assertionVerifier = new AuthBridgeVerifier($authSecret);
+        $assertionVerifier = new AuthBridgeVerifier($authKeys->assertion);
 
         $jwtValidator = new JwtValidator(
             config: new JwtConfig(
@@ -738,33 +921,20 @@ final class AppKernelFactory
                 issuer: $config->getString('waffle.auth.jwt.issuer') ?? 'https://waffle-dev.local',
                 audience: $config->getString('waffle.auth.jwt.audience') ?? 'waffle-skeleton',
             ),
-            keys: new StaticKeyResolver(['HS256' => $authSecret]),
+            keys: new StaticKeyResolver(['HS256' => $authKeys->jwt]),
         );
 
-        // AXE6 / AUTH-01 : WebAuthn (passkeys). Le cœur cryptographique
-        // (WebAuthnLibAdapter, sans état) enveloppe `web-auth/webauthn-lib` ; les
-        // SEULES parties avec état (dépôt d'identifiants + magasin de défis) sont
-        // fournies par l'application en mémoire (Resettable) et enregistrées dans
-        // le conteneur, donc vidées à chaque boucle worker. La cérémonie sert
-        // l'émission d'options ; l'authenticator vérifie l'assertion entrante.
-        /** @var list<string> $webAuthnOrigins */
-        $webAuthnOrigins = $config->getArray(key: 'waffle.auth.webauthn.allowed_origins') ?? ['https://localhost'];
-        $webAuthnVerifier = new WebAuthnLibAdapter(
-            relyingPartyId: $config->getString('waffle.auth.webauthn.rp_id') ?? 'localhost',
-            relyingPartyName: $config->getString('waffle.auth.webauthn.rp_name') ?? 'Waffle Skeleton',
-            allowedOrigins: $webAuthnOrigins,
-        );
-        $credentials = new InMemoryCredentialRepository();
-        $challenges = new InMemoryChallengeStore();
-        $container->set(CredentialRepositoryInterface::class, $credentials);
-        $container->set(InMemoryCredentialRepository::class, $credentials);
-        $container->set(InMemoryChallengeStore::class, $challenges);
-        $container->set(WebAuthnCeremony::class, new WebAuthnCeremony($webAuthnVerifier, $credentials));
+        // AXE6 / AUTH-01 : WebAuthn (passkeys), câblé par WebAuthnFactory : vérification
+        // de l'utilisateur `required` par défaut, défis à usage unique et passkeys dans
+        // le stockage partagé (Redis avec le cache Redis). Hors dev et test, un cache
+        // sans comparaison atomique refuse le démarrage (S-WA-03). Avec
+        // `waffle.auth.webauthn.enabled: false`, rien n'est câblé : aucun authenticator.
+        $webAuthn = WebAuthnFactory::authenticators($container, $config, $cache, self::securityLogger(), $env);
 
         $authBridge = new AuthenticationBridge($securityContext, [
             new AssertionAuthenticator($assertionVerifier),
             new JwtAuthenticator($jwtValidator),
-            new WebAuthnAuthenticator($webAuthnVerifier, $challenges, $credentials),
+            ...$webAuthn,
         ]);
         $container->set(AuthenticationBridgeInterface::class, $authBridge);
 
@@ -781,16 +951,14 @@ final class AppKernelFactory
     private static function buildAuthenticatedClient(
         Config $config,
         SecurityContextInterface $securityContext,
-        #[\SensitiveParameter]
-        string $authSecret,
+        AuthKeys $authKeys,
         Client $httpClient,
     ): AuthenticatedSettlingClient {
-        /** @var list<string> $assertHosts */
-        $assertHosts = $config->getArray(key: 'waffle.auth.assert_hosts') ?? [];
+        $assertHosts = ConfigList::strings($config, 'waffle.auth.assert_hosts');
 
         return new AuthenticatedSettlingClient($httpClient, [
             new AssertionCredentialsProvider(
-                signer: new AuthBridgeSigner($authSecret),
+                signer: new AuthBridgeSigner($authKeys->assertion),
                 context: $securityContext,
                 allowedHosts: $assertHosts,
                 tenant: $config->getString('waffle.auth.tenant'),

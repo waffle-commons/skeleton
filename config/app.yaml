@@ -8,8 +8,8 @@ waffle:
   # (auth.secret), partagé avec d'autres services, n'en dérive jamais.
   secret: '%env(APP_SECRET)%'
   # Durcissement sécurité : hôtes de confiance.
-  # Liste des domaines autorisés. Si vide, tous les hôtes sont acceptés (DEV uniquement).
-  # En PROD, ce paramètre DOIT être renseigné pour prévenir l'injection d'en-tête Host.
+  # Liste des domaines autorisés. Vide, tous les hôtes sont acceptés en dev et test
+  # seulement : ailleurs, une liste vide refuse le démarrage (injection d'en-tête Host).
   trusted_hosts:
     - localhost
   # Sondes d'orchestrateur (OPS-01, RFC-023) : /healthz (vivacité) et /readyz
@@ -24,6 +24,18 @@ waffle:
     # Sans hook preStop (Docker, Compose…), CADDY_SHUTDOWN_DELAY fait la même bascule
     # côté Caddy, à SIGTERM (docker/frankenphp/Caddyfile).
     drain_marker: '/tmp/waffle-draining'
+  # Accès à /waffle-metrics et au rapport détaillé de /readyz (S-A01-08) : le jeton
+  # porteur `token` (METRICS_TOKEN, sous la règle des secrets : `openssl rand -hex 32` ;
+  # en production, un jeton faible refuse le démarrage, en dev et test il est ignoré)
+  # ou une adresse TCP exacte de `allowed_ips`. Rien par défaut : sans l'un ni l'autre,
+  # l'endpoint répond 404 à tous, boucle locale comprise. Une requête qui porte un
+  # en-tête de transfert (X-Forwarded-For…) n'est jamais admise par son adresse.
+  # Derrière un proxy qui n'en ajoute aucun, chaque client paraît venir du proxy :
+  # configurez alors le jeton et laissez la liste vide.
+  telemetry:
+    metrics:
+      token: '%env(METRICS_TOKEN)%'
+      allowed_ips: []
   security:
     # Niveau de durcissement de l'INTÉGRITÉ DES OBJETS résolus (échelle cumulative
     # Level1 → Level10, RFC-002), appliquée par le SecureContainer à chaque service
@@ -37,6 +49,12 @@ waffle:
       # dérive de waffle.secret (APP_SECRET), la même dans chaque worker. En prod, une
       # valeur trop courte, ou ni l'une ni l'autre, avorte le boot.
       secret: '%env(WAFFLE_CSRF_SECRET)%'
+    # Cookie du SID anonyme (SEC-01) : `secure: true` lui pose toujours l'attribut
+    # Secure, même quand la requête arrive en http derrière un proxy qui termine TLS
+    # (S-A02-08). Ne le passez à false que pour un développement en http pur : hors
+    # dev et test, une valeur absente ou false refuse le démarrage.
+    cookie:
+      secure: true
     # CORS fail-closed (SEC-04) : liste blanche d'origines exactes
     # (scheme://host[:port]). Vide par défaut ⇒ toute requête cross-origin est
     # refusée. Ajoutez vos origines front-end pour l'ouvrir ; jamais « * » avec
@@ -63,7 +81,21 @@ waffle:
       period_seconds: 60
       on_storage_failure: 'open'
       trusted_proxies: []
-      redis_dsn: '%env(REDIS_DSN)%'    # redis://[:mot-de-passe@]hôte[:port]
+      redis_dsn: '%env(REDIS_DSN)%'    # redis[s]://[[utilisateur]:mot-de-passe@]hôte[:port]
+      # Seau pré-authentification, compté par IP cliente devant le pont
+      # d'authentification : chaque tentative compte, identifiants refusés compris.
+      # Capacité et période reprennent celles du seau principal quand elles manquent.
+      pre_auth:
+        enabled: true
+        capacity: 120
+        period_seconds: 60
+      # Seau de la sonde /readyz, compté par IP et monté devant les sondes : chaque
+      # sonde interroge la base (RFC-023 en interdit le cache). Une panne de Redis le
+      # laisse toujours passer. /healthz n'y compte pas.
+      probes:
+        enabled: true
+        capacity: 60
+        period_seconds: 60
   # Client HTTP sortant (NET-02/03, RFC-024). Une clé absente prend la valeur par
   # défaut du contrat.
   http_client:
@@ -73,6 +105,9 @@ waffle:
     # 429/502/503/504, avec un recul exponentiel à gigue complète plafonné à
     # `max_delay_ms` ; un Retry-After peut dépasser ce plafond, et aucune attente
     # ne démarre au-delà de `budget_ms`. `max_attempts: 1` coupe les reprises.
+    # Bornes du contrat : 1 à 10 tentatives, `base_delay_ms` et `max_delay_ms` de
+    # 1 à 60000 ms, `budget_ms` de 1 à 120000 ms, et `base_delay_ms` ≤
+    # `max_delay_ms` ≤ `budget_ms` ; une valeur hors bornes fait échouer le démarrage.
     resilience:
       connect_timeout_ms: 1000
       total_timeout_ms: 10000
@@ -86,7 +121,9 @@ waffle:
     # `window_seconds`, à partir de `minimum_calls` appels ; ouvert, il répond 503
     # sans connexion. Après `cool_down_seconds`, il laisse passer `half_open_trials`
     # appel(s) d'essai : un succès le referme. Redis indisponible : il laisse
-    # passer, avec un avertissement et une métrique.
+    # passer, avec un avertissement et une métrique. Bornes du contrat : 1 à 100 %
+    # d'échecs, 1 à 3600 s de fenêtre et de refroidissement, au moins 1 appel, 1 à
+    # 10 appels d'essai ; une valeur hors bornes fait échouer le démarrage.
     breaker:
       enabled: true
       failure_rate_percent: 50
@@ -97,12 +134,29 @@ waffle:
       redis_dsn: '%env(REDIS_DSN)%'    # redis://[:mot-de-passe@]hôte[:port]
   # Pont d'Authentification Universel (RFC-021, paquet waffle-commons/auth).
   auth:
-    # Secret partagé du pont (HMAC-SHA256) : signe les assertions d'identité
-    # X-Wfl-Assert-User et valide les JWT HS256 de la démo. 32 octets minimum —
+    # Secret partagé du pont : la racine de ses clés, une par usage (S-A04-03,
+    # HKDF-SHA256) — assertions X-Wfl-Assert-User, JWT HS256 de la démo, cookie de
+    # transaction OAuth. Il ne signe rien lui-même. Un pair du pont ne s'entend avec
+    # cette application que s'il dérive les mêmes clés : hash_hkdf('sha256', secret,
+    # 32, contexte), contextes `waffle-commons/auth/assertion/v1`,
+    # `waffle-commons/auth/jwt-hs256/v1`, `waffle-commons/auth/oauth-transaction/v1`.
+    # Un pair qui signe avec le secret brut ne s'entend pas avec elle : voyez
+    # `legacy_raw_assertion_key` ci-dessous. Un secret propre à un usage l'emporte sur sa
+    # dérivation : WAFFLE_AUTH_ASSERTION_SECRET, WAFFLE_AUTH_JWT_SECRET,
+    # WAFFLE_AUTH_OAUTH_SECRET (facultatifs, même règle). 32 octets minimum —
     # absent ou trop court ⇒ avortement du boot en production (principe
     # fail-closed, RFC-021 §4.2). NE COMMITTEZ JAMAIS la valeur : renseignez-la
     # dans votre .env local ou votre manifeste de déploiement.
     secret: '%env(WAFFLE_AUTH_SECRET)%'
+    # Deux clés du pont égales, un secret propre à un usage égal à WAFFLE_AUTH_SECRET,
+    # ou une clé du pont (WAFFLE_AUTH_SECRET compris) égale à APP_SECRET ou à
+    # WAFFLE_CSRF_SECRET, refusent le démarrage en production (S-A04-03) ; en dev et en
+    # test, le journal l'annonce. Seule exception : true laisse la clé d'assertion
+    # valoir le secret brut, pour un pair du pont qui signe encore ses assertions avec
+    # lui (posez alors WAFFLE_AUTH_ASSERTION_SECRET à la même valeur). Elle ne couvre
+    # jamais APP_SECRET ni WAFFLE_CSRF_SECRET. Le journal la rappelle à chaque
+    # démarrage ; revenez à false dès que ce pair dérive.
+    legacy_raw_assertion_key: false
     # Identifiant de tenant estampillé dans chaque assertion sortante (`ten`).
     tenant: 'skeleton'
     jwt:
@@ -114,10 +168,23 @@ waffle:
     # origines clientes acceptées (schéma://hôte[:port]). Adaptez à votre domaine
     # de déploiement avant la mise en ligne.
     webauthn:
+      # Active les passkeys : routes de cérémonie, magasins et authenticator. La démo
+      # les livre, d'où true. Une application sans passkeys pose false : rien n'est
+      # câblé, et la production démarre alors sur un cache `file` ou `array`, que le
+      # stockage WebAuthn refuserait sinon (S-WA-03).
+      enabled: true
       rp_id: 'localhost'
       rp_name: 'Waffle Skeleton'
       allowed_origins:
         - 'https://localhost'
+      # Vérification de l'utilisateur (code PIN, biométrie) : `required` refuse une
+      # assertion sans le drapeau UV, `preferred` l'accepte. Défaut : required.
+      user_verification: 'required'
+      # Les défis (usage unique) et les passkeys de démonstration vivent dans un stockage
+      # partagé par tous les workers : Redis quand `cache.adapter` vaut redis (commandes
+      # atomiques, sous ce préfixe), le cache PSR-16 sinon, en dev et test seulement :
+      # ailleurs, un cache non atomique refuse le démarrage (S-WA-03).
+      redis_prefix: 'waffle:webauthn:'
     # Hôtes autorisés à recevoir l'assertion sortante X-Wfl-Assert-User via le
     # client HTTP décoré (RFC-021 §4.7). Vide ⇒ aucune propagation sortante.
     assert_hosts: []
@@ -166,5 +233,19 @@ waffle:
     # `timeoutSeconds` de la sonde de disponibilité. Interpolé depuis
     # DB_CONNECT_TIMEOUT ; absent ou invalide ⇒ défaut 2 (le minimum de libpq).
     connect_timeout: '%env(DB_CONNECT_TIMEOUT)%'
+    # S-A10-07 : durée maximale d'une requête SQL, en millisecondes, posée sur chaque
+    # connexion neuve (statement_timeout, max_execution_time ou max_statement_time).
+    # Interpolée depuis DB_STATEMENT_TIMEOUT_MS ; absente ou invalide ⇒ 5000, 0 la coupe.
+    statement_timeout_ms: '%env(DB_STATEMENT_TIMEOUT_MS)%'
+    # S-A10-07 : délais réseau côté client de PostgreSQL, passés à libpq dans le DSN.
+    # Keepalives TCP (secondes, puis nombre de sondes) : une connexion inactive dont la
+    # base a disparu est déclarée morte en ~11 s. tcp_user_timeout (millisecondes) : une
+    # requête qui n'est plus acquittée (réseau coupé) échoue dans ce délai ; 0 le coupe.
+    # Interpolés depuis DB_KEEPALIVES_IDLE, DB_KEEPALIVES_INTERVAL, DB_KEEPALIVES_COUNT
+    # et DB_TCP_USER_TIMEOUT_MS ; absents ou invalides ⇒ 5, 2, 3 et 5000.
+    keepalives_idle: '%env(DB_KEEPALIVES_IDLE)%'
+    keepalives_interval: '%env(DB_KEEPALIVES_INTERVAL)%'
+    keepalives_count: '%env(DB_KEEPALIVES_COUNT)%'
+    tcp_user_timeout_ms: '%env(DB_TCP_USER_TIMEOUT_MS)%'
     migrations_path: 'migrations'
 

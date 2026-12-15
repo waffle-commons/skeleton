@@ -7,6 +7,7 @@ namespace AppTests\Factory;
 use App\Factory\HttpClientFactory;
 use AppTests\AbstractTestCase;
 use AppTests\Fixture\ArrayConfig;
+use AppTests\Fixture\TestRedis;
 use PHPUnit\Framework\Attributes\Test;
 use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\RequestInterface;
@@ -26,12 +27,21 @@ use Waffle\Commons\HttpClient\Resilience\RetryingClient;
 
 /**
  * La résilience sortante du squelette (NET-02/03) : politiques lues dans la
- * configuration, clients résilients dans le conteneur, disjoncteur sur le Redis du
- * service compose `waffle-redis`.
+ * configuration, clients résilients dans le conteneur, disjoncteur sur le Redis de
+ * REDIS_DSN, sous un préfixe `waffle:test:<hasard>:` propre au test et effacé ensuite.
  */
 final class HttpClientFactoryTest extends AbstractTestCase
 {
-    private const string REDIS = 'redis://waffle-redis:6379';
+    private ?string $prefix = null;
+
+    #[\Override]
+    protected function tearDown(): void
+    {
+        if ($this->prefix !== null) {
+            TestRedis::purge($this->prefix);
+            $this->prefix = null;
+        }
+    }
 
     #[Test]
     public function the_policies_come_from_the_configuration(): void
@@ -76,7 +86,8 @@ final class HttpClientFactoryTest extends AbstractTestCase
             $container,
             new ArrayConfig([
                 'waffle.http_client.breaker.enabled' => true,
-                'waffle.http_client.breaker.redis_dsn' => self::REDIS,
+                // Construit sans connexion : aucun Redis n'est contacté ici.
+                'waffle.http_client.breaker.redis_dsn' => 'redis://127.0.0.1:1',
             ]),
             $transport,
             $transport,
@@ -90,8 +101,10 @@ final class HttpClientFactoryTest extends AbstractTestCase
     #[Test]
     public function an_open_circuit_answers_without_calling_the_transport(): void
     {
+        $this->prefix = TestRedis::prefix();
         $config = new ArrayConfig([
-            'waffle.http_client.breaker.redis_dsn' => self::REDIS,
+            'waffle.http_client.breaker.redis_dsn' => TestRedis::dsn(),
+            'waffle.http_client.breaker.redis_prefix' => $this->prefix,
             'waffle.http_client.resilience.max_attempts' => 1,
             'waffle.http_client.breaker.minimum_calls' => 2,
         ]);
@@ -128,6 +141,9 @@ final class HttpClientFactoryTest extends AbstractTestCase
             self::assertSame(503, $ouvert->getCode());
             self::assertSame(2, $transport->calls);
         }
+
+        // L'état du circuit vit sous le préfixe du test, pas sous `waffle:circuit:`.
+        self::assertSame(1, TestRedis::count($this->prefix));
     }
 
     #[Test]

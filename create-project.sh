@@ -13,7 +13,7 @@ set -euo pipefail
 
 # Estampillés à chaque publication, avec le README.
 WAFFLE_VERSION='0.1.0-beta7'
-COMPOSER_IMAGE='composer:2.10.3@sha256:da624c2c705d54e2f5a9bb77a5dc6c7d091711433ebefd7035672e84c2010fee'
+COMPOSER_IMAGE='composer:2.11.2@sha256:919efe8e62179c71dfd31fad035fd671fe7454211c6b2aa30a10af0ab4acedba'
 
 usage() {
   cat <<EOF
@@ -100,6 +100,13 @@ cat <<'EOF'
   docker compose up -d --build     # pile de développement : FrankenPHP, Redis, PostgreSQL
   curl -k https://localhost/healthz
 
+Un port de l'hôte déjà pris (un autre projet, la pile du framework) : changez-le
+dans .env (HTTP_PORT, HTTPS_PORT, HTTP3_PORT, REDIS_PUBLISHED_PORT, DB_PUBLISHED_PORT).
+
 Les secrets de développement sont générés dans .env. En production, injectez
-WAFFLE_CSRF_SECRET et WAFFLE_AUTH_SECRET (32 octets ou plus) : voir README.md.
+APP_SECRET et WAFFLE_AUTH_SECRET, deux valeurs distinctes (openssl rand -hex 32
+pour chacune) : s'il en manque un, s'il garde le marqueur de .env.example ou s'ils
+sont égaux, le kernel refuse de démarrer. La clé CSRF dérive d'APP_SECRET ;
+WAFFLE_CSRF_SECRET et WAFFLE_AUTH_{ASSERTION,JWT,OAUTH}_SECRET sont facultatifs.
+Détails : README.md, section « Production Mode (prod) ».
 EOF

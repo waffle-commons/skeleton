@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Dto;
 
 use Waffle\Commons\Contracts\Attribute\Dto;
-use Waffle\Exception\ValidationException;
+use Waffle\Commons\Utils\Exception\ValidationException;
 
 /**
  * DTO d'entrée pour l'endpoint de salutation (POST /greet).
@@ -19,6 +19,12 @@ use Waffle\Exception\ValidationException;
  * validation est une logique de domaine qui appartient à la valeur elle-même.
  * Une valeur rejetée lève une exception que le JsonErrorRenderer transforme en
  * réponse RFC 7807 « 422 Unprocessable Entity ».
+ *
+ * L'exception est la `ValidationException` d'utils, celle que lève aussi
+ * {@see RegistrationInput} via `Assert` : elle porte le champ en faute
+ * (`field: 'name'`), que le corps d'erreur reprend, et implémente
+ * `ValidationExceptionInterface`, la seule chose que lit le JsonErrorRenderer.
+ * Celle du noyau (`Waffle\Exception`) est dépréciée depuis la 0.1.0-beta8.
  *
  * La classe n'est volontairement pas `readonly` : PHP interdit un hook `set` sur
  * une propriété `readonly`. L'immuabilité externe est donc exprimée par la

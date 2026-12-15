@@ -46,6 +46,20 @@ final class EventListenerDiscoveryTest extends AbstractTestCase
         self::assertCount(1, $listeners);
     }
 
+    /**
+     * `#[AsEventListener(event: X::class, priority: 5)]` avant la déclaration : le
+     * `class` de `X::class` n'est pas une déclaration, l'écouteur est bien trouvé.
+     */
+    #[Test]
+    public function a_class_attribute_naming_its_event_with_class_then_a_named_argument_is_registered(): void
+    {
+        $provider = new ListenerProvider();
+
+        EventListenerDiscovery::discover($provider, __DIR__ . '/../Fixture/NamedArgumentListener');
+
+        self::assertCount(1, [...$provider->getListenersForEvent(new DemoEvent())]);
+    }
+
     #[Test]
     public function discovery_is_idempotent_per_provider_instance(): void
     {

@@ -1,0 +1,25 @@
+# Surcouche de test des routes WebAuthn servies par le kernel complet
+# (tests/src/Http/WebAuthnRoutesTest.php).
+#
+# L'environnement `webauthn` n'est ni `dev` ni `test` : il reçoit les garde-fous de
+# la production. Les routes de cérémonie sont des POST, que le middleware
+# transactionnel enveloppe dans une transaction : une base SQLite en mémoire, propre
+# à chaque connexion, la lui fournit sans toucher à aucune base partagée. Le cookie
+# de session y est sécurisé, comme la production l'exige (S-A02-08).
+waffle:
+  security:
+    cookie:
+      secure: true
+  # La production exige le magasin WebAuthn atomique, donc le cache Redis (S-WA-03) :
+  # celui des tests (REDIS_DSN), sous des préfixes propres à chaque test, que
+  # WebAuthnRoutesTest pose avant le boot et efface ensuite.
+  cache:
+    adapter: 'redis'
+    redis_dsn: '%env(REDIS_DSN)%'
+    prefix: '%env(WAFFLE_TEST_CACHE_PREFIX)%'
+  auth:
+    webauthn:
+      redis_prefix: '%env(WAFFLE_TEST_WEBAUTHN_PREFIX)%'
+  database:
+    driver: 'sqlite'
+    database: ':memory:'

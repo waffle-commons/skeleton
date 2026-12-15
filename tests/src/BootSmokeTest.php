@@ -10,15 +10,14 @@ use PHPUnit\Framework\Attributes\Test;
 use Waffle\Commons\Contracts\Async\TaskRunnerInterface;
 use Waffle\Commons\Contracts\Constant\Constant;
 use Waffle\Commons\Contracts\Core\KernelInterface;
-use Waffle\Commons\Contracts\Reactive\BroadcastBufferInterface;
 use Waffle\Commons\Http\Factory\ServerRequestFactory;
 
 /**
  * Test de fumée de boot des axes Beta5 câblés (AXE1–AXE6).
  *
  * Amorce le kernel en mode `dev` (scan de conformité stricte DIAG-02 ACTIF), ce
- * qui prouve que TOUS les services nouvellement enregistrés (buffer de diffusion,
- * runner de tâches différées, dépôt/magasin WebAuthn) sont resettables et
+ * qui prouve que TOUS les services nouvellement enregistrés (runner de tâches
+ * différées, dépôt/magasin WebAuthn) sont resettables et
  * acceptés au lock du conteneur. Puis :
  *   - reset() vide les services à portée requête sans exception,
  *   - une requête GET synthétique sur une route de démo répond hors 5xx.
@@ -47,7 +46,7 @@ final class BootSmokeTest extends AbstractTestCase
         $kernel = $this->bootKernel();
 
         // reset() délègue à Container::reset() qui vide chaque ResettableInterface
-        // (buffer, runner, WebAuthn) — doit passer sans lever.
+        // (runner, WebAuthn) — doit passer sans lever.
         $kernel->reset();
 
         $this->addToAssertionCount(1);
@@ -55,13 +54,11 @@ final class BootSmokeTest extends AbstractTestCase
     }
 
     #[Test]
-    public function reactive_and_async_services_are_registered_under_their_contracts(): void
+    public function the_deferred_task_runner_is_registered_under_its_contract(): void
     {
         $kernel = $this->bootKernel();
-        $container = $kernel->container;
 
-        self::assertTrue($container->has(BroadcastBufferInterface::class));
-        self::assertTrue($container->has(TaskRunnerInterface::class));
+        self::assertTrue($kernel->container->has(TaskRunnerInterface::class));
     }
 
     #[Test]
@@ -71,7 +68,7 @@ final class BootSmokeTest extends AbstractTestCase
 
         $request = new ServerRequestFactory()->createServerRequest(
             method: 'GET',
-            uri: 'http://localhost/reactive/status',
+            uri: 'http://localhost/hello/Ada',
             serverParams: ['REMOTE_ADDR' => '127.0.0.1'],
         );
 
@@ -79,7 +76,7 @@ final class BootSmokeTest extends AbstractTestCase
 
         // Hors 5xx : la route de démo (publique, sans I/O) doit aboutir.
         self::assertLessThan(500, $response->getStatusCode());
-        // Vidange finish-request des buffers, comme en boucle worker.
+        // Vidange finish-request (tâches différées), comme en boucle worker.
         $kernel->terminate($request, $response);
         $kernel->reset();
     }

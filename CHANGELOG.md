@@ -5,6 +5,87 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Released in lockstep with the Waffle Commons umbrella tag.
 
+## [Unreleased]
+
+### Security
+- S-B1-07 (LOW, queue).
+- S-B1-08 (LOW, queue).
+- **The image runs FrankenPHP 1.13.6 on PHP 8.5.13** (was 1.13.2 on PHP 8.5.12), with Caddy 2.11.9 and the base image still pinned by digest. PHP 8.5.13 is a security release (2026-11-19, 18 CVEs, among them session, use-after-free, URI and Phar fixes). FrankenPHP 1.13.3 to 1.13.6 fix its own advisories since 1.13.2, several in worker mode, where state from one request reached the next: the previous request's code running while the next client's output is active (GHSA-8qcf-v46r-g2mc), per-request environment variables (GHSA-8386-64gm-3m8q) and `http_get_last_response_headers()` (GHSA-pmvg-8483-mw84) leaking into later requests. A project generated from an earlier skeleton gets the fix by setting the same `FRANKEN_VERSION` and `FRANKEN_DIGEST` in its `docker/Dockerfile`.
+- The Compose services are re-pinned by digest to their current images: Redis 7.4.12 and PostgreSQL 17.12, both security releases.
+- Composer 2.11.2 (was 2.10.3) in `docker/Dockerfile` and `create-project.sh`, pinned by digest. It fixes GHSA-jhfp-4ppm-crmm and GHSA-w6hj-6587-3jh5 (high) and GHSA-fm2w-xgf2-f9fh (medium).
+- S-A03-04 (LOW, skeleton).
+- S-A02-05.
+- S-A02-01 (MEDIUM, skeleton).
+- S-A02-11 (LOW, skeleton).
+- S-A02-02 (MEDIUM, skeleton).
+- S-A02-10 (MEDIUM, skeleton).
+- S-A04-06 (MEDIUM, skeleton).
+- S-A06-01 (MEDIUM, skeleton).
+- S-W1-03 (LOW, skeleton).
+- S-WA-04 (LOW, skeleton).
+- S-A01-08 (MEDIUM, skeleton).
+- S-A02-09 (LOW, skeleton).
+- S-A06-02 (MEDIUM, skeleton).
+- S-A10-07 (MEDIUM, skeleton).
+- S-A02-03 (LOW, skeleton).
+- S-A02-08 (LOW, skeleton).
+- S-A04-07 (LOW, skeleton).
+- S-W1-03 (LOW, skeleton), follow-up.
+- S-WA-02 (MEDIUM, skeleton).
+- S-WA-03 (LOW, skeleton).
+- S-WA-02 (MEDIUM, skeleton), follow-up.
+- S-A04-07 (LOW, skeleton), follow-up.
+- S-A10-07 (MEDIUM, skeleton), follow-up.
+- S-WA-03 (LOW, skeleton), follow-up: the reference credential repository refuses a signature counter that does not advance (0 over a stored 0 excepted), in `updateSignCount()` and in `compareAndSetSignCount()`.
+- S-WA-03 (LOW, skeleton), follow-up: on a non-Redis cache, `WebAuthnFactory` registers `PlainWriteCredentialRepository`, which does not claim `SignCountCompareAndSetInterface` (the PSR-16 store reads then writes), so the authenticator logs its clone-detection warning and advances the counter through the monotonic `updateSignCount()`; on Redis the repository keeps its atomic compare-and-set.
+- S-A04-07 (LOW, skeleton), follow-up: the secret rule is described as what `SecretFactory::isStrong()` enforces (at least 64 hex or 43 base64 characters, 10 distinct, no repeat, no `ChangeMe`), a shape heuristic rather than an entropy measurement; the production refusal message no longer claims random bits.
+- S-A04-03 (LOW, skeleton). Les jetons et signatures émis avant ce changement ne se valident plus.
+- S-A04-07 (LOW, skeleton), follow-up.
+- S-A02-08 (LOW, skeleton), follow-up: outside `dev` and `test`, a missing or false `waffle.security.cookie.secure` refuses the boot (`InsecureSessionCookieException`), as an empty `trusted_hosts` does.
+- S-WA-03 (LOW, skeleton), follow-up: outside `dev` and `test`, `WebAuthnFactory` refuses to boot on a non-Redis cache (`NonAtomicWebAuthnStoreException`), whose compare-and-swap is a read then a write; the docblocks no longer claim the counter never moves back on that store.
+- S-WA-03 (LOW, skeleton), follow-up: `waffle.auth.webauthn.enabled` (true by default) switches passkeys off; when false, no WebAuthn route, store, ceremony or authenticator is wired and the non-atomic store guard does not apply, so a production app without passkeys boots on a `file` or `array` cache.
+- S-A04-07 (LOW, skeleton), follow-up: `SecretFactory` applies the rule auth's `StaticKeyResolver` applies (`KeyMaterial::isStrong()`, from utils) to every secret, so in production an auth secret the resolver would refuse stops the boot with the French `WeakSecretException`, naming `WAFFLE_AUTH_SECRET`, never the value, instead of auth's English `MissingAuthSecretException`.
+- S-A04-03 (LOW, skeleton), follow-up: in production, two equal bridge keys, or a per-purpose secret equal to `WAFFLE_AUTH_SECRET`, refuse the boot (`SharedAuthKeyException`, naming the variables, never the values); `dev` and `test` log a warning. `waffle.auth.legacy_raw_assertion_key: true` (false by default) lets the assertion key alone equal the raw `WAFFLE_AUTH_SECRET`, for a bridge peer that does not derive its keys yet, with a warning at every boot.
+- S-A04-03 (LOW, skeleton), follow-up: `AuthDemoController::demoToken()` receives the kernel's `AuthKeys` by injection (registered in the container at boot) instead of resolving them on every request, so in `dev` without `WAFFLE_AUTH_SECRET` the demo token is signed with the same per-process key the kernel's JWT verifier holds.
+- S-A04-03 (LOW, skeleton), follow-up: no bridge key, `WAFFLE_AUTH_SECRET` included, may equal `APP_SECRET` or an explicit `WAFFLE_CSRF_SECRET`; production refuses the boot (naming the variables, never the values), `dev` and `test` log a warning. `APP_SECRET` and `WAFFLE_CSRF_SECRET` are not compared with each other, and `waffle.auth.legacy_raw_assertion_key` never covers either.
+- S-A04-07 (LOW, skeleton), follow-up: `MetricsFactory::token()` applies the full key-material rule (`KeyMaterial::isStrong()`) to `METRICS_TOKEN`, the rule `ProbeMiddleware` and `MetricsMiddleware` also apply, before they see the token: in production a weak token refuses the boot (`WeakSecretException`, in French, naming the variable, never the value); in `dev` and `test` it is ignored, so no token grants access, with a warning on the security log. The environment is the new optional `$env` argument, else `waffle.env`, else production.
+- Dependencies: `web-auth/webauthn-lib` `^5.3.18`, the first release without the published advisories (the six 5.3.13 fixed, then GHSA-3m9m-888v-4275: an `x5c` sent as a CBOR map bypassed attestation chain validation), so a project created from the skeleton can no longer resolve an affected version. The lock takes `spomky-labs/cbor-php` 3.5.0 and `spomky-labs/pki-framework` 1.6.4, which fix the advisories `composer audit` reported on the earlier versions.
+
+### Fixed
+- D10: `config/preload.php` picks the framework by the `src/` folder of each package installed under `vendor/waffle-commons/` (`App\Preload\FrameworkSources`, real paths), no longer by a `/waffle-commons/` substring that a project's own path can contain, nor by `/tests/` or `/bin/` anywhere in the path. In the dev container, where the project lives under `/waffle-commons/`, the old test selected 6,743 of the 6,817 classmap entries (Psalm, PHPUnit, Predis, the project's own classes); it now selects the framework's 619.
+- Outside production, `SecretFactory::auth()` treats an auth secret that the JWT key resolver would refuse (the `.env.example` placeholder included) like a missing one: a random per-process secret replaces it, with a warning on the security log, instead of a boot failure.
+- The shared WebAuthn store and credential repository raise their exception messages in French, like the rest of the skeleton.
+- M-app-04: `AppKernelFactory::create()` is split into mount steps (`loadConfig()`, `trustedHosts()`, `mountObservability()`, `mountEdge()`, `mountApplication()`) that share one `KernelAssembly` parameter object (`KernelSettings`, `HttpKit`); its public signature and the stack order are unchanged. A second pass moves the container, PSR-17 kit, settings, HTTP client, secure container, stack and listener steps into their own methods, so `mago lint --only halstead` no longer flags `create()`.
+- M-app-06: the demo token endpoint encodes its JWS segments with `auth`'s `Base64Url::encode()` instead of a local closure.
+- M-app-09: `HelloInput` throws utils' `ValidationException`, the one `RegistrationInput` throws through `Assert`: it carries the field, and the core one is deprecated (D-101).
+- M-app-05: `AppKernelFactory` drops an always-true `class_exists()` check, an unused pool-size constant and a second registration of the cache, and hands its pool straight to `TransactionIsolationMiddleware`.
+- M-app-03: the trusted hosts, SSRF allow-list, CORS and WebAuthn origins, assertion hosts, required health checks and trusted proxies are read through one `ConfigList::strings()` helper that keeps only string entries, instead of `@var list<string>` tags that checked nothing.
+- M-app-01: `RouteParamSubjectResolver::resolve()` declares `?RouteParams`, a readonly object that holds the named string route parameters, or null, instead of `mixed`: the contract's subject is an object (D-151).
+- M-app-02: `RedisPoolFactory::create()` marks its DSN `#[\SensitiveParameter]`, so a stack trace never prints the password it may carry.
+- M-app-07: listener discovery reads each file once through utils' `ClassParser` and checks `#[AsEventListener]` by reflection, so an attribute such as `#[AsEventListener(event: X::class, priority: 5)]` no longer hides its listener.
+- `create-project.sh` names what production needs: `APP_SECRET` and `WAFFLE_AUTH_SECRET`, two distinct values (`openssl rand -hex 32` for each), without which, or with the `.env.example` placeholder, the kernel refuses to boot. It used to ask for `WAFFLE_CSRF_SECRET`, which is optional since the CSRF key derives from `APP_SECRET`, and never named `APP_SECRET`. The README's production section states the same rules.
+- The development stack (`docker-compose.yml`) runs beside another project's, or the framework's own: it no longer fixes `container_name` (`waffle-app-dev`, and `waffle-redis` and `waffle-postgres`, the framework dev stack's own names), so Compose names the containers after the project, and every host port comes from `.env`, with today's value as the default: `HTTP_PORT`, `HTTPS_PORT` and `HTTP3_PORT` (which `.env.example` listed but nothing read), and the new `REDIS_PUBLISHED_PORT` and `DB_PUBLISHED_PORT`. Inside the stack the services still reach each other by service name. A command in the container is now `docker compose exec php <command>`.
+
+### Changed
+- `public/index.php` refuses to start with `APP_ENV=test` (GW-06): `App\Factory\FrontControllerGuard` throws `App\Exception\TestEnvironmentServedException`, in French, before the kernel is built. `test` is the environment of the PHPUnit suite, which boots the kernel in memory without the front controller; served, it would relax the production guards as `dev` does (debug, an empty trusted-host list). Every other name, `Test` included, already gets the production guards.
+- **The 0.1.0-beta8 contracts (FRZ-01).**
+  - The shared WebAuthn stores and the credential repository implement the contracts' seams (`WebAuthnRegistrationStoreInterface`, `WebAuthnChallengeStoreInterface`, `SignCountCompareAndSetInterface`; D-037 to D-039), and `WebAuthnController` names the contract's ceremony header (D-040).
+  - `SecretFactory`'s HKDF labels alias the auth contract's (D-007): the same bytes, so the same derived keys.
+  - The hello route drops its `Argument` list (D-134).
+  - `public/index.php` hands `loop()` at least one request, the contract's `positive-int`: the loop already served one when `MAX_REQUESTS` was 0 or less.
+  - `config/app.yaml` states the contract's retry and breaker bounds.
+- **The reactive demo is gone** (SPK-02 no-go, D-127 to D-132): `OrderStatus`, `ReactiveDemoController`, their tests, and the kernel's broadcast buffer, SSE transport and flush listener. The deferred-task runner keeps its finish-request drain.
+- **Bridge interop:** since S-A04-03 the skeleton signs and verifies with keys derived from `WAFFLE_AUTH_SECRET`, never with the secret itself, so a bridge peer that uses the raw secret (a service on the plain `waffle-commons/auth` library) no longer interoperates. Each peer must derive the same per-purpose keys, `hash_hkdf('sha256', WAFFLE_AUTH_SECRET, 32, $label)` with the labels `waffle-commons/auth/assertion/v1`, `waffle-commons/auth/jwt-hs256/v1` and `waffle-commons/auth/oauth-transaction/v1` (`waffle-commons/csrf/v1` on `APP_SECRET` for the CSRF key), or, for a legacy peer, the skeleton sets `WAFFLE_AUTH_ASSERTION_SECRET` to the raw `WAFFLE_AUTH_SECRET` behind `waffle.auth.legacy_raw_assertion_key: true`. The README's environment table no longer claims that sharing the secret is enough.
+- Development dependencies: igor-php `^0.11.0`, mago `^1.61` and psalm `^6.21`. `phpunit.xml` drops `cacheResult`, the PHPUnit 12.5 default.
+- `igor.json`: `Psr\` is back among the safe namespaces, which igor's own defaults include.
+- `/waffle-metrics` and the `/readyz` report follow `waffle.telemetry.metrics.token` (`METRICS_TOKEN`) and `waffle.telemetry.metrics.allowed_ips`, empty by default: loopback is no longer allowed unless listed. The APCu metric store is exported as a collector, so `waffle_metrics_series_dropped_total` appears. `/readyz` has its own per-IP bucket (`waffle.security.rate_limit.probes.*`, always fail-open), and every limiter takes `ipv6_prefix_length` from the configuration and logs and counts its refusals.
+- Every new database connection bounds its queries (`waffle.database.statement_timeout_ms`, `DB_STATEMENT_TIMEOUT_MS`, 5000 by default, `0` turns it off): `statement_timeout` under PostgreSQL, `max_execution_time` under MySQL, `max_statement_time` under MariaDB. `/readyz` answers within 2.5 s (`HealthFactory`, which replaces the kernel factory's private builder). PDO offers no MySQL read timeout: the server interrupts the query. The PostgreSQL DSN (`ConnectionPoolFactory::dsn()`) carries libpq's client-side network timeouts: TCP keepalives (`waffle.database.keepalives_idle`, `_interval`, `_count`; `DB_KEEPALIVES_*`, 5 s, 2 s, 3 by default) and `tcp_user_timeout` (`waffle.database.tcp_user_timeout_ms`, `DB_TCP_USER_TIMEOUT_MS`, 5000 by default, `0` turns it off).
+- `SecureHeadersMiddleware` is the outermost middleware, so the error handler's responses (untrusted host, 401, 404, 429, 500) carry its headers too. Outside `dev` and `test`, an empty `waffle.trusted_hosts` refuses the boot. `waffle.security.cookie.secure` (true in `config/app.yaml`) forces the session cookie's `Secure` attribute. `ApiDocsMiddleware` gets `enabled: $debug`, and `BroadcastFlushListener` the kernel logger.
+- The public secret placeholder of `.env.example` is now `ChangeMeInProduction-placeholder-32B` (36 bytes, `SecretFactory::PLACEHOLDER`): a project that keeps it starts in development with one key for every worker, and production refuses it for `APP_SECRET`, `WAFFLE_CSRF_SECRET` and `WAFFLE_AUTH_SECRET`. `Scripts\Setup` replaces the new placeholder. In production these secrets must pass `SecretFactory::isStrong()`: at least 64 hex or 43 base64 characters, at least 10 distinct, with no repeated 8-character sequence and no `ChangeMe`. The rule checks the shape, not the entropy: a chosen passphrase can still pass, so `Scripts\Setup` generates the secret (32 random bytes); `openssl rand -hex 32` gives one.
+- **WebAuthn state lives in a store every worker shares.** `SharedCredentialRepository` replaces `InMemoryCredentialRepository`: it survives the end-of-request reset, saves a credential id once and implements `SignCountCompareAndSetInterface`. `SharedChallengeStore` replaces `CacheChallengeStore`, and `SharedRegistrationStore` keeps the enrolment options server-side. With the Redis cache adapter the store is Redis (`GETDEL`, `SET NX`, a compare-and-swap script, under `waffle.auth.webauthn.redis_prefix`), so a challenge is consumed once under concurrency; otherwise the PSR-16 cache, where a value whose delete fails is refused. `POST /webauthn/register-start` returns a `ceremony_id`, and the new `POST /webauthn/register-finish` calls `WebAuthnCeremony::completeRegistration()`; it reads the ceremony id from its own header, `X-Wfl-Webauthn-Registration` (`WebAuthnController::REGISTRATION_HEADER`), since `X-Wfl-Webauthn-Ceremony` names a login ceremony to the authentication bridge. `WebAuthnFactory::register()` takes the configuration and a logger, which `WebAuthnAuthenticator` receives.
+- The tests that need a live Redis read `REDIS_DSN` (a non-forced default in `phpunit.xml`), are skipped when it does not answer, and write only under a random `waffle:test:<random>:` prefix they delete afterwards, never under the application's prefixes. The rate limiter and the circuit breaker take that prefix from the new optional `redis_prefix` keys (`waffle.security.rate_limit.redis_prefix`, `waffle.http_client.breaker.redis_prefix`).
+- The tests no longer print the application's JSON logs. Every logger comes from `App\Factory\LoggerFactory`, which writes to standard error unless `WAFFLE_LOG_STREAM` (read from the process environment) names another stream or file, and `phpunit.xml` points it at `var/log/test.log`, emptied at each run. A created project's `composer tests` printed 36 JSON log lines (about 17 KB) around PHPUnit's own output; it now prints none, and a failing test still shows its failure.
+
 ## [0.1.0-beta7] — 2026-11
 
 **Theme: the production surface wired in — probes, graceful shutdown, rate limiting, resilient outbound calls and migrations.**
