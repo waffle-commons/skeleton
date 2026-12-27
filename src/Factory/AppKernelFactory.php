@@ -203,7 +203,7 @@ final class AppKernelFactory
         self::mountEdge($assembly, $stack, $authBridge);
 
         // 5b. Mise en place du dispatcher d'événements et de ses listeners découverts.
-        $listenerProvider = self::discoverListeners($settings);
+        $listenerProvider = self::discoverListeners($settings, $container);
         $eventDispatcher = new EventDispatcher($listenerProvider);
 
         // 6. Logger du kernel. Le kernel lui-même est construit plus bas (étape 9),
@@ -439,13 +439,14 @@ final class AppKernelFactory
      * résolu sous la racine de l'application comme controllers et services : un
      * chemin relatif laissé tel quel dépendrait du répertoire courant du worker.
      */
-    private static function discoverListeners(KernelSettings $settings): ListenerProvider
+    private static function discoverListeners(KernelSettings $settings, ContainerInterface $container): ListenerProvider
     {
         $listenerProvider = new ListenerProvider();
         $eventListenersPath = $settings->config->getString('waffle.paths.event_listeners');
         if (is_string($eventListenersPath)) {
             EventListenerDiscovery::discover(
                 $listenerProvider,
+                $container,
                 $settings->root . DIRECTORY_SEPARATOR . $eventListenersPath,
             );
         }

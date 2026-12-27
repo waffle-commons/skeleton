@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Discovery;
 
 use ReflectionClass;
+use Waffle\Commons\Contracts\Container\ContainerInterface;
 use Waffle\Commons\Contracts\EventDispatcher\EventListenerInterface;
 use Waffle\Commons\EventDispatcher\Attribute\AsEventListener;
 use Waffle\Commons\EventDispatcher\Provider\ListenerProvider;
@@ -14,6 +15,11 @@ use Waffle\Commons\Utils\Service\ClassParser;
  * Découverte des écouteurs d'événements : scanne un répertoire à la recherche
  * de classes portant `#[AsEventListener]` et les enregistre auprès du
  * `ListenerProvider`.
+ *
+ * Un écouteur est construit une fois, au démarrage, et vit aussi longtemps que le
+ * worker. Il entre aussi dans le conteneur : celui-ci remet à zéro, entre deux
+ * requêtes, l'écouteur qui implémente `ResettableInterface`, et refuse en dev celui
+ * qui garde un état sans l'implémenter.
  *
  * Extrait de `AppKernelFactory` (refactorisation Beta-4) pour garder la fabrique
  * du kernel concentrée sur le câblage. Le nom de classe vient du `ClassParser`
@@ -26,7 +32,7 @@ final class EventListenerDiscovery
     /**
      * Scanne `$directory` et enregistre chaque écouteur découvert.
      */
-    public static function discover(ListenerProvider $provider, string $directory): void
+    public static function discover(ListenerProvider $provider, ContainerInterface $container, string $directory): void
     {
         if (!is_dir($directory)) {
             return;
@@ -43,33 +49,38 @@ final class EventListenerDiscovery
                 continue;
             }
 
-            self::registerFile($provider, $parser, $file);
+            $listener = self::listenerIn($parser, $file);
+            if ($listener === null) {
+                continue;
+            }
+
+            $provider->register($listener);
+            $container->set($listener::class, $listener);
         }
     }
 
     /**
-     * Enregistre un unique fichier s'il déclare bien un écouteur.
+     * L'écouteur que déclare ce fichier, ou null s'il n'en déclare pas.
      */
-    private static function registerFile(ListenerProvider $provider, ClassParser $parser, \SplFileInfo $file): void
+    private static function listenerIn(ClassParser $parser, \SplFileInfo $file): ?EventListenerInterface
     {
         if (!$file->isFile() || $file->getExtension() !== 'php') {
-            return;
+            return null;
         }
 
         $fqcn = $parser->className($file->getPathname());
         if ($fqcn === '' || !class_exists($fqcn)) {
-            return;
+            return null;
         }
 
         $class = new ReflectionClass($fqcn);
         if (!$class->implementsInterface(EventListenerInterface::class) || !self::isMarked($class)) {
-            return;
+            return null;
         }
 
         $instance = $class->newInstance();
-        if ($instance instanceof EventListenerInterface) {
-            $provider->register($instance);
-        }
+
+        return $instance instanceof EventListenerInterface ? $instance : null;
     }
 
     /**
