@@ -124,7 +124,8 @@ $app->add(command: new DataWarmupCommand(warmers: [
 //   - `waffle container:compile` lit le graphe de services du conteneur amorcé et
 //     émet une classe CompiledContainer sans réflexion (var/cache/CompiledContainer.php).
 //   - `waffle route:compile` sérialise la table de routage découverte
-//     (var/cache/routes.trie.php) pour éviter la découverte d'attributs à chaud.
+//     (var/cache/routes.trie.php) ; le routeur ne lit pas ce fichier, il relit les
+//     attributs à chaque démarrage de worker.
 // Au boot, posez WAFFLE_AOT=1 : AbstractKernel::configure() charge l'artefact
 // compilé sur le chemin rapide ; tout raté retombe proprement sur la réflexion
 // (repli obligatoire RFC-019), donc le défaut dev reste inchangé.

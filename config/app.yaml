@@ -194,7 +194,8 @@ waffle:
     services: 'src/Service'
     # Résolu sous la racine de l'application, comme controllers et services.
     event_listeners: 'src/EventListener'
-  # Cache PSR-16 (RFC-013). Alimente le cache du Router et le futur store CSRF.
+  # Cache PSR-16 (RFC-013) de l'application : injectez CacheInterface. Hors Redis, les
+  # passkeys y vivent aussi. Le routeur ne s'en sert pas : ses routes viennent du code.
   cache:
     adapter: 'redis'                    # array (vidé à la fin de chaque requête) | file | redis
     directory: 'var/cache/psr16'       # résolu par rapport à APP_ROOT (adaptateur file)

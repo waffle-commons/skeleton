@@ -195,8 +195,7 @@ final class AppKernelFactory
         //     pour alimenter `waffle_cache_hits_total` / `_misses_total` dans le registre
         //     APCu (jamais sur le tas worker), exposés via /waffle-metrics. Réenregistré
         //     dans le conteneur : Router et tout consommateur reçoivent la version mesurée.
-        $cache = new MeteredCache($rawCache, $metricsRegistry);
-        $container->set(CacheInterface::class, $cache);
+        $container->set(CacheInterface::class, new MeteredCache($rawCache, $metricsRegistry));
 
         $assembly = new KernelAssembly($settings, $container, $http, $securityContext, $metricsRegistry);
         self::mountObservability($assembly, $stack, $connectionPool, $rawCache, $metricStore);
@@ -239,7 +238,7 @@ final class AppKernelFactory
         self::registerTerminalHandlers($container, $eventDispatcher);
 
         // 8. Le routeur et l'application derrière lui (mountApplication()).
-        self::mountApplication($assembly, $stack, $secureContainer, $cache, $connectionPool);
+        self::mountApplication($assembly, $stack, $secureContainer, $connectionPool);
 
         // 9. Construction du Kernel par injection de constructeur (ARCH-03) : tous les
         //    collaborateurs requis sont prêts (config, conteneur sécurisé, sécurité,
@@ -700,14 +699,13 @@ final class AppKernelFactory
     }
 
     /**
-     * 8. Le routeur, démarré sur le cache partagé, puis Routing → Csrf → Security →
+     * 8. Le routeur, qui lit ses routes dans le code, puis Routing → Csrf → Security →
      * Transaction devant le dispatcher terminal.
      */
     private static function mountApplication(
         KernelAssembly $a,
         MiddlewareStack $stack,
         SecureContainer $secureContainer,
-        CacheInterface $cache,
         PDOConnectionPool $pool,
     ): void {
         $controllersPath = $a->settings->config->getString(key: 'waffle.paths.controllers');
@@ -721,13 +719,10 @@ final class AppKernelFactory
             throw new RuntimeException('Le gestionnaire CSRF manque au conteneur.');
         }
 
-        // Router instancié avec le cache PSR-16 partagé. Passkeys désactivées
-        // (`waffle.auth.webauthn.enabled: false`), ses routes WebAuthn sont retirées.
+        // Passkeys désactivées (`waffle.auth.webauthn.enabled: false`), ses routes WebAuthn sont retirées.
         $router = WebAuthnFactory::router(
             $a->settings->config,
-            new Router($a->settings->root . DIRECTORY_SEPARATOR . $controllersPath, $cache)->boot(
-                container: $secureContainer,
-            ),
+            new Router($a->settings->root . DIRECTORY_SEPARATOR . $controllersPath)->boot(container: $secureContainer),
         );
 
         // Création du middleware de pont et ajout dans le stack.
