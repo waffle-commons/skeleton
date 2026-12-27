@@ -7,7 +7,6 @@ namespace App\Controller;
 use App\Factory\AuthKeys;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
-use Waffle\Commons\Auth\Codec\Base64Url;
 use Waffle\Commons\Auth\Exception\AuthenticationException;
 use Waffle\Commons\Contracts\Auth\Constant as AuthConstant;
 use Waffle\Commons\Contracts\Auth\UserIdentityInterface;
@@ -17,6 +16,7 @@ use Waffle\Commons\Contracts\Routing\Attribute\Route;
 use Waffle\Commons\Contracts\Routing\Constant as Routing;
 use Waffle\Commons\Contracts\Routing\Exception\RouteNotFoundException;
 use Waffle\Commons\Contracts\Security\Attribute\PublicAccess;
+use Waffle\Commons\Utils\Codec\Base64Url;
 use Waffle\Core\BaseController;
 use Waffle\Exception\RenderingException;
 

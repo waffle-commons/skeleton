@@ -12,7 +12,6 @@ use AppTests\Fixture\RecordingLogger;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use RuntimeException;
-use Waffle\Commons\Auth\Codec\Base64Url;
 use Waffle\Commons\Auth\Exception\InvalidTokenException;
 use Waffle\Commons\Auth\Jwt\JwtConfig;
 use Waffle\Commons\Auth\Jwt\JwtValidator;
@@ -20,6 +19,7 @@ use Waffle\Commons\Auth\Jwt\Key\StaticKeyResolver;
 use Waffle\Commons\Auth\Uab\AuthBridgeSigner;
 use Waffle\Commons\Auth\Uab\AuthBridgeVerifier;
 use Waffle\Commons\Contracts\Constant\Constant;
+use Waffle\Commons\Utils\Codec\Base64Url;
 
 /**
  * S-A04-03 : une clé par usage. Le secret du pont (WAFFLE_AUTH_SECRET) est la
