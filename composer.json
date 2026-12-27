@@ -73,7 +73,7 @@
         "tests": [
             "@phpunit"
         ],
-        "igor": "vendor/bin/igor-php .",
+        "igor": "bash scripts/igor-pinned.sh .",
         "post-create-project-cmd": [
             "Scripts\\Setup::postCreateProject",
             "@composer update --lock --no-interaction --no-plugins --no-scripts --ignore-platform-req=ext-redis --ignore-platform-req=ext-yaml"
