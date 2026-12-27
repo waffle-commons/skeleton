@@ -43,7 +43,7 @@ final class ApiDocsFactory
             return;
         }
 
-        // `enabled` suit le mode debug : le défaut du middleware (true) n'est pas fail-closed.
+        // `enabled` suit le mode debug : par défaut, le middleware ne sert rien.
         $stack->add(new ApiDocsMiddleware($router, $responseFactory, $streamFactory, self::TITLE, enabled: $debug));
     }
 }
