@@ -104,6 +104,9 @@ final class AppKernelFactory
     /** S-A02-08 : la clé qui force l'attribut Secure du cookie de session. */
     public const string SECURE_COOKIE_KEY = 'waffle.security.cookie.secure';
 
+    /** Le cache `file` des passkeys quand celui de l'application est `array`, sous la racine ({@see self::passkeyCache()}). */
+    private const string PASSKEY_DIRECTORY = 'var/cache/passkeys';
+
     /**
      * Construit le Kernel entièrement assemblé.
      */
@@ -154,7 +157,8 @@ final class AppKernelFactory
             $connectionTracker,
         );
 
-        $authBridge = self::wireUniversalAuthBridge($container, $config, $authKeys, $rawCache, $env);
+        $passkeyCache = self::passkeyCache($settings->root, $config, $rawCache, $env);
+        $authBridge = self::wireUniversalAuthBridge($container, $config, $authKeys, $passkeyCache, $env);
 
         // 3. Instanciation de Security (paquet waffle-commons/security).
         $security = new Security($config);
@@ -986,6 +990,32 @@ final class AppKernelFactory
         ];
 
         return new CacheFactory($tracker)->create($adapter, $options);
+    }
+
+    /**
+     * Le cache PSR-16 des passkeys, quand leur magasin n'est pas Redis. Une cérémonie
+     * tient sur deux requêtes, et l'adaptateur `array` est vidé à la fin de chacune : en
+     * dev et en test, un cache `file` à part le remplace. Ailleurs, le cache est rendu tel
+     * quel, et WebAuthnFactory refuse le démarrage sans Redis (S-WA-03).
+     */
+    private static function passkeyCache(
+        string $root,
+        Config $config,
+        CacheInterface $cache,
+        string $env,
+    ): CacheInterface {
+        $adapter = $config->getString('waffle.cache.adapter') ?? CacheConstant::BACKEND_ARRAY;
+        if (
+            $adapter !== CacheConstant::BACKEND_ARRAY
+            || !WebAuthnFactory::enabled($config)
+            || SecretFactory::isProduction($env)
+        ) {
+            return $cache;
+        }
+
+        return new CacheFactory()->create(CacheConstant::BACKEND_FILE, [
+            'directory' => $root . DIRECTORY_SEPARATOR . self::PASSKEY_DIRECTORY,
+        ]);
     }
 
     /**

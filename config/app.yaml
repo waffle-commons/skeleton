@@ -183,7 +183,8 @@ waffle:
       # Les défis (usage unique) et les passkeys de démonstration vivent dans un stockage
       # partagé par tous les workers : Redis quand `cache.adapter` vaut redis (commandes
       # atomiques, sous ce préfixe), le cache PSR-16 sinon, en dev et test seulement :
-      # ailleurs, un cache non atomique refuse le démarrage (S-WA-03).
+      # ailleurs, un cache non atomique refuse le démarrage (S-WA-03). Avec `array`, vidé
+      # à la fin de chaque requête, un cache `file` à part (var/cache/passkeys) les garde.
       redis_prefix: 'waffle:webauthn:'
     # Hôtes autorisés à recevoir l'assertion sortante X-Wfl-Assert-User via le
     # client HTTP décoré (RFC-021 §4.7). Vide ⇒ aucune propagation sortante.
@@ -195,7 +196,7 @@ waffle:
     event_listeners: 'src/EventListener'
   # Cache PSR-16 (RFC-013). Alimente le cache du Router et le futur store CSRF.
   cache:
-    adapter: 'redis'                    # array | file | redis
+    adapter: 'redis'                    # array (vidé à la fin de chaque requête) | file | redis
     directory: 'var/cache/psr16'       # résolu par rapport à APP_ROOT (adaptateur file)
     redis_dsn: '%env(REDIS_DSN)%'      # adaptateur redis uniquement
     default_ttl: 3600                  # en secondes, optionnel
