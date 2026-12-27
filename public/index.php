@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 use App\Factory\AppKernelFactory;
 use App\Factory\FrontControllerGuard;
+use App\Factory\LoggerFactory;
 use Waffle\Commons\Config\DotEnv;
 use Waffle\Commons\Contracts\Constant\Constant;
 use Waffle\Commons\Http\Emitter\ResponseEmitter;
 use Waffle\Commons\Http\Factory\GlobalsFactory;
+use Waffle\Commons\Log\Channel\LogChannel;
 use Waffle\Commons\Runtime\WaffleRuntime;
 
 require_once __DIR__ . '/../vendor/autoload.php';
@@ -49,7 +51,8 @@ $maxRequests = max(1, (int) ($envRegistry['MAX_REQUESTS'] ?? 500));
 // SEC-03 (Beta6 audit) : racine de dépôt des uploads — permet à UploadedFile::
 // moveTo() de vérifier le confinement via Assert::within() plutôt que de se fier
 // uniquement à Assert::safePath() (qui ne rejette que les segments littéraux `..`).
-new WaffleRuntime(new GlobalsFactory(uploadBaseDir: $root . '/var/uploads'), new ResponseEmitter())->loop(
-    kernel: $kernel,
-    maxRequests: $maxRequests,
-);
+$globals = new GlobalsFactory(uploadBaseDir: $root . '/var/uploads');
+// Le journal du runtime est la seule trace des pannes hors du gestionnaire d'erreurs :
+// requête malformée, kernel ou émetteur en échec, travail d'après réponse.
+$runtime = new WaffleRuntime($globals, new ResponseEmitter(), LoggerFactory::create(LogChannel::CORE));
+$runtime->loop(kernel: $kernel, maxRequests: $maxRequests);
