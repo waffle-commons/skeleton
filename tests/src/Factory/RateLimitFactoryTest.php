@@ -201,7 +201,41 @@ final class RateLimitFactoryTest extends AbstractTestCase
         self::assertSame(200, $limiter->process(self::request($client), self::handler())->getStatusCode());
         $prefix = $this->prefix;
         self::assertIsString($prefix);
-        self::assertSame(1, TestRedis::count($prefix . 'probe:'));
+        self::assertSame(1, TestRedis::count($prefix . 'probe:' . (string) gethostname() . ':'));
+    }
+
+    /** Le kubelet sonde toutes les instances de son nœud depuis une seule adresse : chacune a son seau. */
+    #[Test]
+    public function instances_probed_from_one_address_do_not_share_a_bucket(): void
+    {
+        $config = $this->config([self::KEY . 'probes.capacity' => 1]);
+        $kubelet = self::documentationIp();
+        $statuses = [];
+        foreach (['pod-a', 'pod-b', 'pod-c', 'pod-c'] as $instance) {
+            $limiter = RateLimitFactory::probes(
+                new ArrayConfig([
+                    self::KEY . 'enabled' => true,
+                    self::KEY . 'redis_dsn' => TestRedis::dsn(),
+                    self::KEY . 'redis_prefix' => $config->getString(self::KEY . 'redis_prefix') ?? '',
+                    self::KEY . 'probes.capacity' => 1,
+                    self::KEY . 'probes.instance' => $instance,
+                ]),
+                new SecurityContext(),
+                new ResponseFactory(),
+                new NullLogger(),
+            );
+            self::assertNotNull($limiter);
+            $statuses[] = $limiter->process(new ServerRequestFactory()->createServerRequest(
+                'GET',
+                'https://localhost/readyz',
+                [
+                    'REMOTE_ADDR' => $kubelet,
+                ],
+            ), self::handler())->getStatusCode();
+        }
+
+        // Une première sonde par instance passe ; la seconde de pod-c trouve son seau vide.
+        self::assertSame([200, 200, 200, 429], $statuses);
     }
 
     /** Une panne de Redis ne fait jamais tomber les sondes, même en mode « closed ». */

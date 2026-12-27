@@ -142,15 +142,22 @@ final class MetricsFactory
             $streamFactory,
             self::token($config),
             self::allowedIps($config),
+            LoggerFactory::create(LogChannel::SECURITY),
+            RateLimitFactory::clientIp($config),
+            $registry,
         );
     }
 
-    /** `/healthz` et `/readyz` ; le rapport détaillé suit la règle d'accès de `/waffle-metrics`. */
+    /**
+     * `/healthz` et `/readyz` ; le rapport détaillé suit la règle d'accès de `/waffle-metrics`.
+     * Sur les deux, un jeton porteur refusé est journalisé et compté.
+     */
     public static function probes(
         ConfigInterface $config,
         ReadinessProbe $readiness,
         ResponseFactoryInterface $responseFactory,
         StreamFactoryInterface $streamFactory,
+        MetricsRegistryInterface $registry,
     ): ProbeMiddleware {
         return new ProbeMiddleware(
             $readiness,
@@ -158,6 +165,9 @@ final class MetricsFactory
             $streamFactory,
             self::token($config),
             self::allowedIps($config),
+            LoggerFactory::create(LogChannel::SECURITY),
+            RateLimitFactory::clientIp($config),
+            $registry,
         );
     }
 }

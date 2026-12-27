@@ -10,6 +10,7 @@ use App\Exception\WeakSecretException;
 use App\Factory\AppKernelFactory;
 use App\Kernel;
 use App\Middleware\OnlyOnPathsMiddleware;
+use App\Middleware\RefusedCredentialsMiddleware;
 use AppTests\AbstractTestCase;
 use AppTests\Fixture\ArrayConfig;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -19,13 +20,17 @@ use RuntimeException;
 use Waffle\Commons\Auth\Middleware\AuthenticationMiddleware;
 use Waffle\Commons\Auth\SecurityContext;
 use Waffle\Commons\Contracts\Constant\Constant;
+use Waffle\Commons\Contracts\Http\ClientIpResolverInterface;
 use Waffle\Commons\ErrorHandler\Middleware\ErrorHandlerMiddleware;
 use Waffle\Commons\Pipeline\Exception\InvalidTrustedHostsException;
 use Waffle\Commons\Pipeline\Middleware\ProbeMiddleware;
 use Waffle\Commons\Pipeline\Middleware\SecureHeadersMiddleware;
 use Waffle\Commons\Pipeline\Middleware\TrustedHostMiddleware;
 use Waffle\Commons\Security\Middleware\AnonymousSessionMiddleware;
+use Waffle\Commons\Security\Middleware\CsrfMiddleware;
 use Waffle\Commons\Security\Middleware\RateLimitMiddleware;
+use Waffle\Commons\Security\Middleware\SecurityMiddleware;
+use Waffle\Commons\Telemetry\Middleware\MetricsMiddleware;
 
 /**
  * L'ordre de la pile telle que l'AppKernelFactory l'assemble, sous les garde-fous de
@@ -52,19 +57,47 @@ final class KernelWiringTest extends AbstractTestCase
         putenv('WAFFLE_AUTH_SECRET');
     }
 
-    /** S-A06-01 : le limiteur pré-authentification compte avant que le pont ne lève. */
+    /** Le limiteur pré-authentification entoure le pont, le limiteur principal le suit. */
     #[Test]
-    public function the_pre_authentication_limiter_sits_before_authentication(): void
+    public function the_pre_authentication_limiter_sits_right_before_authentication(): void
     {
         $stack = self::stack();
-        $session = self::indexOf($stack, AnonymousSessionMiddleware::class);
+        $refused = self::indexOf($stack, RefusedCredentialsMiddleware::class);
         $authentication = self::indexOf($stack, AuthenticationMiddleware::class);
         $limiters = self::indexesOf($stack, RateLimitMiddleware::class);
 
-        self::assertCount(2, $limiters);
-        self::assertGreaterThan($session, $limiters[0]);
-        self::assertLessThan($authentication, $limiters[0]);
-        self::assertGreaterThan($authentication, $limiters[1]);
+        self::assertGreaterThan(self::indexOf($stack, AnonymousSessionMiddleware::class), $refused);
+        self::assertSame($authentication, $refused + 1);
+        self::assertSame([$authentication + 1], $limiters);
+    }
+
+    /**
+     * Chaque journal d'un refus nomme le client derrière les proxys de confiance, comme le limiteur.
+     *
+     * @param class-string<MiddlewareInterface> $class
+     */
+    #[Test]
+    #[DataProvider('middlewaresThatLogARefusal')]
+    public function a_refusal_log_names_the_client_behind_the_trusted_proxies(string $class): void
+    {
+        $stack = self::stack();
+        $middleware = $stack[self::indexOf($stack, $class)] ?? null;
+        self::assertInstanceOf($class, $middleware);
+
+        self::assertInstanceOf(
+            ClientIpResolverInterface::class,
+            new \ReflectionProperty($class, 'clientIp')->getValue($middleware),
+        );
+    }
+
+    /** @return iterable<string, array{class-string<MiddlewareInterface>}> */
+    public static function middlewaresThatLogARefusal(): iterable
+    {
+        yield 'metrics' => [MetricsMiddleware::class];
+        yield 'probes' => [ProbeMiddleware::class];
+        yield 'authentication' => [AuthenticationMiddleware::class];
+        yield 'csrf' => [CsrfMiddleware::class];
+        yield 'security' => [SecurityMiddleware::class];
     }
 
     /** S-A02-09 : le seau de /readyz est juste devant les sondes. */

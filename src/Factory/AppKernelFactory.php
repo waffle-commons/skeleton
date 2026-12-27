@@ -35,6 +35,7 @@ use Waffle\Commons\Config\Exception\InvalidConfigurationException;
 use Waffle\Commons\Container\Container;
 use Waffle\Commons\Contracts\Async\TaskRunnerInterface;
 use Waffle\Commons\Contracts\Auth\AuthenticationBridgeInterface;
+use Waffle\Commons\Contracts\Auth\AuthenticatorInterface;
 use Waffle\Commons\Contracts\Auth\SecurityContextInterface;
 use Waffle\Commons\Contracts\Cache\CacheInterface;
 use Waffle\Commons\Contracts\Cache\Constant as CacheConstant;
@@ -158,7 +159,13 @@ final class AppKernelFactory
         );
 
         $passkeyCache = self::passkeyCache($settings->root, $config, $rawCache, $env);
-        $authBridge = self::wireUniversalAuthBridge($container, $config, $authKeys, $passkeyCache, $env);
+        [$authBridge, $authenticators] = self::wireUniversalAuthBridge(
+            $container,
+            $config,
+            $authKeys,
+            $passkeyCache,
+            $env,
+        );
 
         // 3. Instanciation de Security (paquet waffle-commons/security).
         $security = new Security($config);
@@ -199,7 +206,7 @@ final class AppKernelFactory
 
         $assembly = new KernelAssembly($settings, $container, $http, $securityContext, $metricsRegistry);
         self::mountObservability($assembly, $stack, $connectionPool, $rawCache, $metricStore);
-        self::mountEdge($assembly, $stack, $authBridge);
+        self::mountEdge($assembly, $stack, $authBridge, $authenticators);
 
         // 5b. Mise en place du dispatcher d'événements et de ses listeners découverts.
         $listenerProvider = self::discoverListeners($settings, $container);
@@ -577,8 +584,8 @@ final class AppKernelFactory
         $securityLogger = self::securityLogger();
 
         // 5w-bis. Seau de /readyz (S-A02-09) : chaque sonde interroge la base, et
-        //     RFC-023 interdit d'en cacher le résultat ; compté par IP, juste devant les
-        //     sondes. Une panne de Redis le laisse toujours passer.
+        //     RFC-023 interdit d'en cacher le résultat ; compté par instance et par IP,
+        //     juste devant les sondes. Une panne de Redis le laisse toujours passer.
         $probeRateLimit = RateLimitFactory::probes(
             $a->settings->config,
             $a->securityContext,
@@ -601,6 +608,7 @@ final class AppKernelFactory
             HealthFactory::readiness($a->settings->config, $pool, $rawCache, $a->metrics),
             $a->http->responseFactory,
             $a->http->streamFactory,
+            $a->metrics,
         ));
         $stack->add(middleware: new TracingMiddleware($a->http->tracer, $a->metrics, $a->http->propagator));
     }
@@ -608,11 +616,14 @@ final class AppKernelFactory
     /**
      * 5a. Les barrières devant l'application : hôte, CORS, SID anonyme, limiteur
      * pré-authentification, pont d'authentification, limiteur post-authentification.
+     *
+     * @param list<AuthenticatorInterface> $authenticators Les schémas du pont.
      */
     private static function mountEdge(
         KernelAssembly $a,
         MiddlewareStack $stack,
         AuthenticationBridgeInterface $authBridge,
+        array $authenticators,
     ): void {
         $securityLogger = self::securityLogger();
 
@@ -621,10 +632,10 @@ final class AppKernelFactory
         // « prepend »-é au-dessus, à dessein : il transforme un rejet d'hôte
         // malformé en réponse JSON 400 propre plutôt qu'en erreur fatale.
         // Ordre canonique : SecureHeaders → ErrorHandler → Metrics → RateLimit (sonde)
-        // → Probe → Tracing → TrustedHost → Cors → AnonymousSession → RateLimit
-        // (pré-auth) → Authentication → RateLimit → Routing → Csrf → Security →
-        // Transaction → Dispatcher. Hors développement, une liste vide refuse le
-        // démarrage (S-A02-03).
+        // → Probe → Tracing → TrustedHost → Cors → AnonymousSession →
+        // RefusedCredentials (pré-auth) → Authentication → RateLimit → Routing → Csrf →
+        // Security → Transaction → Dispatcher. Hors développement, une liste vide refuse
+        // le démarrage (S-A02-03).
         $stack->add(middleware: self::trustedHostMiddleware($a->settings->trustedHosts, $a->settings->env));
 
         // 5a-cors. CORS fail-closed (SEC-04) — doit précéder le routage pour
@@ -651,14 +662,15 @@ final class AppKernelFactory
         ));
 
         // 5a-preauth. Limitation de débit pré-authentification : un identifiant refusé
-        // lève avant le limiteur post-authentification (5a-ratelimit), ce seau-ci
-        // compte donc chaque tentative par IP cliente, devinettes comprises.
+        // lève avant le limiteur post-authentification (5a-ratelimit) ; ce seau-ci compte
+        // donc les refus, par IP cliente, et arrête l'adresse qui en présente trop avant
+        // que le suivant soit évalué. Un identifiant accepté n'y coûte rien.
         $preAuthRateLimit = RateLimitFactory::preAuthentication(
             $a->settings->config,
             $a->securityContext,
             $a->http->responseFactory,
-            $securityLogger,
-            $a->metrics,
+            new RateLimitObservers($securityLogger, $a->metrics),
+            $authenticators,
         );
         if ($preAuthRateLimit !== null) {
             $stack->add(middleware: $preAuthRateLimit);
@@ -669,8 +681,15 @@ final class AppKernelFactory
         // SecurityContext et publie l'identité vérifiée en attribut
         // `_auth_identity`. Identifiants invalides ⇒ 401/403 fail-closed (rendus
         // par l'ErrorHandler) ; identifiants absents ⇒ requête anonyme (l'ABAC
-        // du composant security garde la décision d'accès).
-        $stack->add(middleware: new AuthenticationMiddleware($authBridge, $securityLogger));
+        // du composant security garde la décision d'accès). Son journal nomme le client
+        // derrière les proxys de confiance, comme les limiteurs, Csrf et Security.
+        $stack->add(
+            middleware: new AuthenticationMiddleware(
+                $authBridge,
+                $securityLogger,
+                RateLimitFactory::clientIp($a->settings->config),
+            ),
+        );
 
         // 5a-ratelimit. Limitation de débit (NET-01) : après l'authentification, pour
         // compter par sujet quand il est connu, par IP cliente sinon. Désactivable.
@@ -733,7 +752,8 @@ final class AppKernelFactory
         // sa construction, paresseuse et conditionnée aux voters) — la
         // middleware se contente de déclencher l'analyse et de journaliser
         // les refus, y compris un échec fail-closed du résolveur.
-        $secureMiddleware = new SecurityMiddleware(secureContainer: $secureContainer, logger: $securityLogger);
+        $clientIp = RateLimitFactory::clientIp($a->settings->config);
+        $secureMiddleware = new SecurityMiddleware($secureContainer, $securityLogger, $clientIp);
         // [API-01] Documentation de développement (/_docs), en debug seulement, juste avant le routage.
         ApiDocsFactory::register(
             $stack,
@@ -745,7 +765,7 @@ final class AppKernelFactory
         $stack->add(middleware: $routingMiddleware);
         // Le CsrfMiddleware doit s'exécuter après Routing (il lit `_classname`
         // et `_method` pour repérer #[RequiresCsrfToken]) et avant Security.
-        $stack->add(middleware: new CsrfMiddleware($csrfTokenManager, $securityLogger));
+        $stack->add(middleware: new CsrfMiddleware($csrfTokenManager, $securityLogger, $clientIp));
         $stack->add(middleware: $secureMiddleware);
 
         // DBAL-02 : isolation transactionnelle failsafe. APRÈS Security, AVANT
@@ -901,6 +921,9 @@ final class AppKernelFactory
      *   ApiKeyAuthenticator / BasicAuthenticator selon vos besoins.
      *
      * La propagation sortante est construite à part, par buildAuthenticatedClient().
+     *
+     * @return array{AuthenticationBridgeInterface, list<AuthenticatorInterface>} Le pont et ses
+     *         schémas, à qui le limiteur pré-authentification demande si une requête porte un identifiant.
      */
     private static function wireUniversalAuthBridge(
         Container $container,
@@ -908,7 +931,7 @@ final class AppKernelFactory
         AuthKeys $authKeys,
         CacheInterface $cache,
         string $env,
-    ): AuthenticationBridgeInterface {
+    ): array {
         $securityContext = new SecurityContext();
         $container->set(SecurityContextInterface::class, $securityContext);
 
@@ -931,14 +954,15 @@ final class AppKernelFactory
         // `waffle.auth.webauthn.enabled: false`, rien n'est câblé : aucun authenticator.
         $webAuthn = WebAuthnFactory::authenticators($container, $config, $cache, self::securityLogger(), $env);
 
-        $authBridge = new AuthenticationBridge($securityContext, [
+        $authenticators = [
             new AssertionAuthenticator($assertionVerifier),
             new JwtAuthenticator($jwtValidator),
             ...$webAuthn,
-        ]);
+        ];
+        $authBridge = new AuthenticationBridge($securityContext, $authenticators);
         $container->set(AuthenticationBridgeInterface::class, $authBridge);
 
-        return $authBridge;
+        return [$authBridge, $authenticators];
     }
 
     /**

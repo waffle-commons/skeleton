@@ -87,6 +87,19 @@ final class TestRedis
         return self::run(static fn(Redis $redis): int => count(self::keys($redis, $prefix)));
     }
 
+    /** Le nombre de clés sous `$prefix` qui ne s'effacent jamais d'elles-mêmes. */
+    public static function persistent(string $prefix): int
+    {
+        return self::run(static function (Redis $redis) use ($prefix): int {
+            $persistent = 0;
+            foreach (self::keys($redis, $prefix) as $key) {
+                $persistent += $redis->ttl($key) === -1 ? 1 : 0;
+            }
+
+            return $persistent;
+        });
+    }
+
     /** @return list<string> */
     private static function keys(Redis $redis, string $prefix): array
     {
