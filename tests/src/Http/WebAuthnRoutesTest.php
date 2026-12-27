@@ -4,8 +4,9 @@ declare(strict_types=1);
 
 namespace AppTests\Http;
 
-use App\Controller\WebAuthnController;
+use App\Controller\WebAuthnRegistrationController;
 use App\Factory\AppKernelFactory;
+use App\Factory\AuthKeys;
 use App\Factory\WebAuthnFactory;
 use App\Security\WebAuthn\CacheSharedStore;
 use App\Security\WebAuthn\SharedCredentialRepository;
@@ -22,6 +23,7 @@ use Waffle\Commons\Contracts\Auth\Constant as AuthConstant;
 use Waffle\Commons\Contracts\Core\KernelInterface;
 use Waffle\Commons\Http\Factory\ServerRequestFactory;
 use Waffle\Commons\Http\Factory\StreamFactory;
+use Waffle\Commons\Utils\Codec\Base64Url;
 
 /**
  * Les cérémonies WebAuthn servies par le kernel réel, pile de middlewares comprise
@@ -30,7 +32,8 @@ use Waffle\Commons\Http\Factory\StreamFactory;
  * (tests/config/app_webauthn.yaml), sous les garde-fous de la production : les
  * secrets sont tirés pour le test et effacés ensuite. La production exige le magasin
  * Redis (S-WA-03) : le cache et le magasin WebAuthn écrivent sous des préfixes
- * `waffle:test:<hasard>:` propres au test, effacés ensuite ({@see TestRedis}).
+ * `waffle:test:<hasard>:` propres au test, effacés ensuite ({@see TestRedis}). L'enrôlement
+ * y est ouvert par choix (`registration: open`), sauf dans les tests qui le règlent.
  */
 final class WebAuthnRoutesTest extends AbstractTestCase
 {
@@ -39,6 +42,10 @@ final class WebAuthnRoutesTest extends AbstractTestCase
     private const string CACHE_PREFIX_ENV = 'WAFFLE_TEST_CACHE_PREFIX';
 
     private const string WEBAUTHN_PREFIX_ENV = 'WAFFLE_TEST_WEBAUTHN_PREFIX';
+
+    private const string REGISTRATION_ENV = 'WAFFLE_TEST_REGISTRATION';
+
+    private const string FORGED = '{"id":"inconnu","type":"public-key"}';
 
     private string $cachePrefix = '';
 
@@ -52,6 +59,7 @@ final class WebAuthnRoutesTest extends AbstractTestCase
         $this->webAuthnPrefix = TestRedis::prefix();
         putenv(self::CACHE_PREFIX_ENV . '=' . $this->cachePrefix);
         putenv(self::WEBAUTHN_PREFIX_ENV . '=' . $this->webAuthnPrefix);
+        putenv(self::REGISTRATION_ENV . '=open');
         putenv('APP_SECRET=' . bin2hex(random_bytes(32)));
         putenv('WAFFLE_AUTH_SECRET=' . bin2hex(random_bytes(32)));
     }
@@ -63,10 +71,76 @@ final class WebAuthnRoutesTest extends AbstractTestCase
         putenv('WAFFLE_AUTH_SECRET');
         putenv(self::CACHE_PREFIX_ENV);
         putenv(self::WEBAUTHN_PREFIX_ENV);
+        putenv(self::REGISTRATION_ENV);
         if ($this->cachePrefix !== '') {
             TestRedis::purge($this->cachePrefix);
             TestRedis::purge($this->webAuthnPrefix);
         }
+    }
+
+    /**
+     * Sans réglage, la production n'enregistre aucune passkey : les deux routes d'enrôlement
+     * répondent comme un chemin inconnu (dans ce squelette, un POST inconnu rencontre la
+     * route GET attrape-tout de HelloController : 405). La connexion par passkey reste.
+     */
+    #[Test]
+    public function by_default_a_production_kernel_registers_no_passkey(): void
+    {
+        putenv(self::REGISTRATION_ENV);
+        $kernel = AppKernelFactory::create(env: self::ENV);
+        $kernel->boot()->configure();
+
+        $unknown = self::post($kernel, '/route/inconnue', [], '');
+        self::assertSame(405, $unknown->getStatusCode());
+        foreach (['/webauthn/register-start', '/webauthn/register-finish'] as $path) {
+            $response = self::post($kernel, $path, [], '');
+            self::assertSame($unknown->getStatusCode(), $response->getStatusCode(), $path);
+            self::assertSame($unknown->getHeaderLine('Allow'), $response->getHeaderLine('Allow'), $path);
+        }
+
+        self::assertSame(0, TestRedis::count($this->webAuthnPrefix));
+        self::assertSame(200, self::post($kernel, '/webauthn/assert-start', [], '')->getStatusCode());
+
+        $kernel->reset();
+    }
+
+    /**
+     * Réservé aux comptes existants : un client anonyme reçoit 401 aux deux étapes, la passkey
+     * porte le sujet authentifié, et seul celui qui a commencé l'enrôlement peut le finir.
+     */
+    #[Test]
+    public function an_authenticated_registration_belongs_to_the_user_who_started_it(): void
+    {
+        putenv(self::REGISTRATION_ENV . '=authenticated');
+        $kernel = AppKernelFactory::create(env: self::ENV);
+        $kernel->boot()->configure();
+        $alice = self::bearer($kernel, 'alice');
+        $bob = self::bearer($kernel, 'bob');
+        $pending = $this->webAuthnPrefix . 'registration_';
+
+        self::assertSame(401, self::post($kernel, '/webauthn/register-start', [], '')->getStatusCode());
+        self::assertSame(0, TestRedis::count($pending));
+        $kernel->reset();
+
+        $started = self::post($kernel, '/webauthn/register-start', $alice, '');
+        self::assertSame(200, $started->getStatusCode());
+        self::assertStringContainsString('"user_handle":"alice"', (string) $started->getBody());
+        $ceremony = [WebAuthnRegistrationController::HEADER => self::ceremonyId($started)];
+        $kernel->reset();
+
+        // Bob et un client anonyme, même avec l'identifiant d'Alice, ne consomment rien.
+        $path = '/webauthn/register-finish';
+        self::assertSame(400, self::post($kernel, $path, $bob + $ceremony, self::FORGED)->getStatusCode());
+        $kernel->reset();
+        self::assertSame(401, self::post($kernel, $path, $ceremony, self::FORGED)->getStatusCode());
+        $kernel->reset();
+        self::assertSame(1, TestRedis::count($pending));
+
+        // Alice retrouve ses options : l'attestation fabriquée est refusée, les options consommées.
+        self::assertSame(400, self::post($kernel, $path, $alice + $ceremony, self::FORGED)->getStatusCode());
+        self::assertSame(0, TestRedis::count($pending));
+
+        $kernel->reset();
     }
 
     /**
@@ -86,13 +160,13 @@ final class WebAuthnRoutesTest extends AbstractTestCase
         $ceremonyId = self::ceremonyId($started);
         self::assertSame(1, TestRedis::count($pending . $ceremonyId));
 
-        $headers = [WebAuthnController::REGISTRATION_HEADER => $ceremonyId];
-        $finished = self::post($kernel, '/webauthn/register-finish', $headers, '{"id":"inconnu","type":"public-key"}');
+        $headers = [WebAuthnRegistrationController::HEADER => $ceremonyId];
+        $finished = self::post($kernel, '/webauthn/register-finish', $headers, self::FORGED);
         self::assertSame(400, $finished->getStatusCode());
         // La cérémonie a lu et consommé les options gardées par register-start.
         self::assertSame(0, TestRedis::count($pending . $ceremonyId));
 
-        $replayed = self::post($kernel, '/webauthn/register-finish', $headers, '{"id":"inconnu","type":"public-key"}');
+        $replayed = self::post($kernel, '/webauthn/register-finish', $headers, self::FORGED);
         self::assertSame(400, $replayed->getStatusCode());
         self::assertSame(0, TestRedis::count($this->webAuthnPrefix . 'cred_'));
 
@@ -116,8 +190,8 @@ final class WebAuthnRoutesTest extends AbstractTestCase
         $finished = self::post(
             $kernel,
             '/webauthn/register-finish',
-            [WebAuthnController::REGISTRATION_HEADER => $ceremonyId],
-            '{"id":"inconnu","type":"public-key"}',
+            [WebAuthnRegistrationController::HEADER => $ceremonyId],
+            self::FORGED,
         );
 
         self::assertSame(400, $finished->getStatusCode());
@@ -127,8 +201,8 @@ final class WebAuthnRoutesTest extends AbstractTestCase
         $replayed = self::post(
             $kernel,
             '/webauthn/register-finish',
-            [WebAuthnController::REGISTRATION_HEADER => $ceremonyId],
-            '{"id":"inconnu","type":"public-key"}',
+            [WebAuthnRegistrationController::HEADER => $ceremonyId],
+            self::FORGED,
         );
 
         self::assertSame(400, $replayed->getStatusCode());
@@ -145,8 +219,8 @@ final class WebAuthnRoutesTest extends AbstractTestCase
         $finished = self::post(
             $kernel,
             '/webauthn/register-finish',
-            [WebAuthnController::REGISTRATION_HEADER => '0123456789abcdef0123456789abcdef'],
-            '{"id":"inconnu","type":"public-key"}',
+            [WebAuthnRegistrationController::HEADER => '0123456789abcdef0123456789abcdef'],
+            self::FORGED,
         );
 
         self::assertSame(400, $finished->getStatusCode());
@@ -218,6 +292,31 @@ final class WebAuthnRoutesTest extends AbstractTestCase
         }
 
         return $kernel->handle($request);
+    }
+
+    /**
+     * L'en-tête d'un utilisateur connecté : un JWT signé avec la clé que vérifie le kernel.
+     *
+     * @return array<string, string>
+     */
+    private static function bearer(KernelInterface $kernel, string $subject): array
+    {
+        $keys = $kernel->container->get(AuthKeys::class);
+        self::assertInstanceOf(AuthKeys::class, $keys);
+        $now = time();
+        $signingInput =
+            Base64Url::encode(json_encode(['alg' => 'HS256', 'typ' => 'JWT'], JSON_THROW_ON_ERROR))
+            . '.'
+            . Base64Url::encode(json_encode([
+                'sub' => $subject,
+                'iss' => 'https://waffle-dev.local',
+                'aud' => 'waffle-skeleton',
+                'iat' => $now,
+                'exp' => $now + 60,
+            ], JSON_THROW_ON_ERROR));
+        $signature = Base64Url::encode(hash_hmac('sha256', $signingInput, $keys->jwt, binary: true));
+
+        return ['Authorization' => 'Bearer ' . $signingInput . '.' . $signature];
     }
 
     private static function ceremonyId(ResponseInterface $response): string

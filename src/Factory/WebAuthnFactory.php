@@ -5,11 +5,14 @@ declare(strict_types=1);
 namespace App\Factory;
 
 use App\Controller\WebAuthnController;
+use App\Controller\WebAuthnRegistrationController;
 use App\Exception\NonAtomicWebAuthnStoreException;
 use App\Routing\ExcludingRouter;
 use App\Security\WebAuthn\CacheSharedStore;
 use App\Security\WebAuthn\PlainWriteCredentialRepository;
 use App\Security\WebAuthn\RedisSharedStore;
+use App\Security\WebAuthn\RegistrationMode;
+use App\Security\WebAuthn\RegistrationPolicy;
 use App\Security\WebAuthn\SharedChallengeStore;
 use App\Security\WebAuthn\SharedCredentialRepository;
 use App\Security\WebAuthn\SharedRegistrationStore;
@@ -18,6 +21,7 @@ use Psr\Log\LoggerInterface;
 use Waffle\Commons\Auth\WebAuthn\WebAuthnAuthenticator;
 use Waffle\Commons\Auth\WebAuthn\WebAuthnCeremony;
 use Waffle\Commons\Auth\WebAuthn\WebAuthnLibAdapter;
+use Waffle\Commons\Config\Exception\InvalidConfigurationException;
 use Waffle\Commons\Contracts\Auth\AuthenticatorInterface;
 use Waffle\Commons\Contracts\Auth\WebAuthn\CredentialRepositoryInterface;
 use Waffle\Commons\Contracts\Cache\CacheInterface;
@@ -41,6 +45,10 @@ use Waffle\Commons\Contracts\Routing\RouterInterface;
  * `waffle.auth.webauthn.enabled: false` coupe le tout : ni routes de cérémonie, ni
  * magasins, ni authenticator, et donc aucun garde-fou du stockage. Une application de
  * production sans passkeys démarre alors sur un cache `file` ou `array`.
+ *
+ * `waffle.auth.webauthn.registration` dit qui peut enregistrer une passkey
+ * ({@see RegistrationMode}) : tout client en `dev` et en `test`, personne ailleurs tant
+ * que l'application ne choisit pas. La connexion n'en dépend pas.
  */
 final class WebAuthnFactory
 {
@@ -84,16 +92,27 @@ final class WebAuthnFactory
     }
 
     /**
-     * Le routeur démarré tel quel, ou sans les routes de {@see WebAuthnController} quand
-     * les passkeys sont désactivées : leurs chemins répondent alors 404.
+     * Le routeur démarré tel quel, ou sans les routes que la configuration ferme : toutes
+     * les cérémonies quand les passkeys sont désactivées, l'enrôlement seul en mode
+     * {@see RegistrationMode::Disabled}. Leurs chemins répondent alors comme un chemin
+     * inconnu.
+     *
+     * @throws InvalidConfigurationException Un mode d'enrôlement inconnu.
      */
-    public static function router(ConfigInterface $config, RouterInterface $booted): RouterInterface
-    {
-        if (self::enabled($config)) {
-            return $booted;
+    public static function router(
+        ConfigInterface $config,
+        RouterInterface $booted,
+        string $env = Constant::ENV_PROD,
+    ): RouterInterface {
+        if (!self::enabled($config)) {
+            return ExcludingRouter::of($booted, [WebAuthnController::class, WebAuthnRegistrationController::class]);
         }
 
-        return ExcludingRouter::of($booted, [WebAuthnController::class]);
+        if (RegistrationMode::of($config, $env) === RegistrationMode::Disabled) {
+            return ExcludingRouter::of($booted, [WebAuthnRegistrationController::class]);
+        }
+
+        return $booted;
     }
 
     /**
@@ -138,7 +157,11 @@ final class WebAuthnFactory
      * défaut), un stockage sans comparaison atomique refuse le démarrage ; en `dev` et
      * `test`, le cache PSR-16 sert, avec l'avertissement de l'authenticator.
      *
+     * En mode {@see RegistrationMode::Open}, les passkeys du dépôt de référence expirent
+     * ({@see SharedCredentialRepository::DEMO_TTL}) : n'importe qui en crée.
+     *
      * @throws NonAtomicWebAuthnStoreException Un stockage non atomique hors développement.
+     * @throws InvalidConfigurationException Un mode d'enrôlement inconnu.
      */
     public static function register(
         ContainerInterface $container,
@@ -155,7 +178,11 @@ final class WebAuthnFactory
             );
         }
 
-        $shared = new SharedCredentialRepository($store);
+        $mode = RegistrationMode::of($config, $env);
+        $shared = new SharedCredentialRepository(
+            $store,
+            $mode === RegistrationMode::Open ? SharedCredentialRepository::DEMO_TTL : null,
+        );
         $credentials = self::credentials($store, $shared);
         $challenges = new SharedChallengeStore($store);
         $registrations = new SharedRegistrationStore($store);
@@ -163,6 +190,7 @@ final class WebAuthnFactory
         $container->set(SharedCredentialRepository::class, $shared);
         $container->set(SharedChallengeStore::class, $challenges);
         $container->set(SharedRegistrationStore::class, $registrations);
+        $container->set(RegistrationPolicy::class, new RegistrationPolicy($mode));
         $container->set(WebAuthnCeremony::class, new WebAuthnCeremony($verifier, $credentials, $registrations));
 
         return new WebAuthnAuthenticator($verifier, $challenges, $credentials, $logger);

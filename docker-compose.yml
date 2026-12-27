@@ -4,6 +4,8 @@
 # Deux projets, ou un projet et la pile de développement du framework, tournent
 # donc côte à côte ; seuls les ports de l'hôte se partagent : réglez-les dans .env
 # (HTTP_PORT, HTTPS_PORT, HTTP3_PORT, REDIS_PUBLISHED_PORT, DB_PUBLISHED_PORT).
+# Tous sont publiés sur la boucle locale de l'hôte : la pile répond à votre poste,
+# pas à son réseau. HTTP_BIND_ADDRESS, dans .env, ouvre les trois ports du serveur web.
 # Une commande dans le conteneur : docker compose exec php <commande>.
 services:
   php:
@@ -25,17 +27,21 @@ services:
       APP_DEBUG: true
       # Activation du débogage pas-à-pas et de la couverture Xdebug.
       XDEBUG_MODE: debug,coverage
-    # Exposition HTTP, HTTPS et HTTP/3 (UDP). Ports de l'hôte réglables dans .env :
-    # HTTP_PORT (80), HTTPS_PORT (443) et HTTP3_PORT (443).
+    # Exposition HTTP, HTTPS et HTTP/3 (UDP), sur la boucle locale de l'hôte. Ports
+    # réglables dans .env : HTTP_PORT (80), HTTPS_PORT (443) et HTTP3_PORT (443). Pour
+    # joindre l'application depuis un autre appareil (un téléphone, par exemple),
+    # HTTP_BIND_ADDRESS=0.0.0.0 la publie sur toutes les interfaces : cette pile est en
+    # mode debug, réservez ce réglage à un réseau de confiance.
     ports:
-      - "${HTTP_PORT:-80}:80"
-      - "${HTTPS_PORT:-443}:443"
-      - "${HTTP3_PORT:-443}:443/udp"
+      - "${HTTP_BIND_ADDRESS:-127.0.0.1}:${HTTP_PORT:-80}:80"
+      - "${HTTP_BIND_ADDRESS:-127.0.0.1}:${HTTPS_PORT:-443}:443"
+      - "${HTTP_BIND_ADDRESS:-127.0.0.1}:${HTTP3_PORT:-443}:443/udp"
     # Conservation interactive du conteneur.
     tty: true
     # L'application se connecte à PostgreSQL et à Redis via leurs noms de service
     # (DB_HOST, REDIS_DSN) : on attend qu'ils soient réellement prêts (healthcheck)
-    # avant de démarrer — sans Redis, le cache du routeur empêche le kernel d'amorcer.
+    # avant de démarrer — sans la base, /readyz répond 503 ; sans Redis, tout appel au
+    # cache et aux passkeys échoue.
     depends_on:
       waffle-postgres:
         condition: service_healthy

@@ -18,7 +18,7 @@ use Waffle\Commons\Utils\Exception\ValidationException;
  * a *aucune* dépendance à une bibliothèque de validation tierce, parce que la
  * validation est une logique de domaine qui appartient à la valeur elle-même.
  * Une valeur rejetée lève une exception que le JsonErrorRenderer transforme en
- * réponse RFC 7807 « 422 Unprocessable Entity ».
+ * réponse RFC 7807 « 422 Unprocessable Content ».
  *
  * L'exception est la `ValidationException` d'utils, celle que lève aussi
  * {@see RegistrationInput} via `Assert` : elle porte le champ en faute

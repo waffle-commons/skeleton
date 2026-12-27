@@ -20,6 +20,9 @@ waffle:
   auth:
     webauthn:
       redis_prefix: '%env(WAFFLE_TEST_WEBAUTHN_PREFIX)%'
+      # Qui peut enregistrer une passkey, au choix de chaque test ; absent, le défaut de la
+      # production s'applique.
+      registration: '%env(WAFFLE_TEST_REGISTRATION)%'
   database:
     driver: 'sqlite'
     database: ':memory:'

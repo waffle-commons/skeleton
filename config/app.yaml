@@ -28,8 +28,9 @@ waffle:
   # porteur `token` (METRICS_TOKEN, sous la règle des secrets : `openssl rand -hex 32` ;
   # en production, un jeton faible refuse le démarrage, en dev et test il est ignoré)
   # ou une adresse TCP exacte de `allowed_ips`. Rien par défaut : sans l'un ni l'autre,
-  # l'endpoint répond 404 à tous, boucle locale comprise. Une requête qui porte un
-  # en-tête de transfert (X-Forwarded-For…) n'est jamais admise par son adresse.
+  # /waffle-metrics répond à tous, boucle locale comprise, comme un chemin inconnu de
+  # l'application : rien ne trahit l'endpoint. Une requête qui porte un en-tête de
+  # transfert (X-Forwarded-For…) n'est jamais admise par son adresse.
   # Derrière un proxy qui n'en ajoute aucun, chaque client paraît venir du proxy :
   # configurez alors le jeton et laissez la liste vide.
   telemetry:
@@ -177,6 +178,14 @@ waffle:
       # câblé, et la production démarre alors sur un cache `file` ou `array`, que le
       # stockage WebAuthn refuserait sinon (S-WA-03).
       enabled: true
+      # Qui peut enregistrer une passkey, donc obtenir une identité :
+      #   - open : tout client, sans compte (la démo). Chaque enrôlement crée un utilisateur
+      #     neuf, dont la passkey expire au bout d'un jour ;
+      #   - authenticated : un utilisateur déjà authentifié, qui en ajoute une à son compte ;
+      #     un client anonyme reçoit 401 ;
+      #   - disabled : personne, les routes d'enrôlement n'existent pas.
+      # Sans cette clé : open en dev et en test, disabled dans tout autre environnement.
+      # registration: 'authenticated'
       rp_id: 'localhost'
       rp_name: 'Waffle Skeleton'
       allowed_origins:

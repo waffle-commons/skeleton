@@ -24,7 +24,7 @@ use Waffle\Commons\Utils\Assert;
  *
  * Une valeur invalide lève une `Waffle\Commons\Utils\Exception\ValidationException`
  * (qui implémente `ValidationExceptionInterface`) que le JsonErrorRenderer
- * sérialise en RFC 7807 « 422 Unprocessable Entity ». Les assertions étant de
+ * sérialise en RFC 7807 « 422 Unprocessable Content ». Les assertions étant de
  * niveau *valeur*, la clé `field` du corps d'erreur n'est pas renseignée ;
  * voyez {@see HelloInput} pour un message rattaché à un champ précis.
  *

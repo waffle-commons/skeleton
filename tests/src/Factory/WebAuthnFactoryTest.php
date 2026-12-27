@@ -6,16 +6,19 @@ namespace AppTests\Factory;
 
 use App\Controller\HelloController;
 use App\Controller\WebAuthnController;
+use App\Controller\WebAuthnRegistrationController;
 use App\Exception\NonAtomicWebAuthnStoreException;
 use App\Factory\WebAuthnFactory;
 use App\Security\WebAuthn\CacheSharedStore;
 use App\Security\WebAuthn\RedisSharedStore;
+use App\Security\WebAuthn\RegistrationMode;
 use App\Security\WebAuthn\SharedChallengeStore;
 use App\Security\WebAuthn\SharedRegistrationStore;
 use App\Security\WebAuthn\SignCountRegressionException;
 use AppTests\AbstractTestCase;
 use AppTests\Fixture\ArrayConfig;
 use AppTests\Fixture\RecordingLogger;
+use AppTests\Fixture\TestRedis;
 use PHPUnit\Framework\Attributes\Test;
 use Waffle\Commons\Auth\WebAuthn\Exception\WebAuthnException;
 use Waffle\Commons\Auth\WebAuthn\RegisteredCredential;
@@ -300,8 +303,70 @@ final class WebAuthnFactoryTest extends AbstractTestCase
     }
 
     /**
-     * Passkeys désactivées, le routeur perd les routes de WebAuthnController et garde
-     * les autres, dans le même ordre : un chemin de cérémonie tombe sur l'attrape-tout.
+     * Un enrôlement ouvert à tous écrit des passkeys de démonstration, qui expirent ; une
+     * passkey ajoutée à un compte reste.
+     */
+    #[Test]
+    public function only_the_passkeys_of_an_open_registration_expire(): void
+    {
+        foreach (['open' => 0, 'authenticated' => 2] as $mode => $persistent) {
+            $prefix = TestRedis::prefix();
+            $container = new Container();
+            WebAuthnFactory::register(
+                $container,
+                new ArrayConfig([
+                    'waffle.cache.adapter' => 'redis',
+                    'waffle.cache.redis_dsn' => TestRedis::dsn(),
+                    self::KEY . 'redis_prefix' => $prefix,
+                    RegistrationMode::KEY => $mode,
+                ]),
+                new ArrayCache(),
+                new RecordingLogger(),
+            );
+            $repository = $container->get(CredentialRepositoryInterface::class);
+            self::assertInstanceOf(CredentialRepositoryInterface::class, $repository);
+
+            try {
+                $repository->save(new RegisteredCredential('id-1', 'cle', 'user-a', 1));
+                $repository->updateSignCount('id-1', 2);
+
+                self::assertSame(2, TestRedis::count($prefix), $mode);
+                self::assertSame($persistent, TestRedis::persistent($prefix), $mode);
+            } finally {
+                TestRedis::purge($prefix);
+            }
+        }
+    }
+
+    /**
+     * Enrôlement fermé (le défaut de la production), le routeur ne perd que les deux routes
+     * d'enrôlement : la connexion par passkey reste. Ouvert, il est rendu tel quel.
+     */
+    #[Test]
+    public function a_disabled_registration_drops_only_its_routes(): void
+    {
+        $booted = new Router(APP_ROOT . '/src/Controller')->boot(new Container());
+        $kept = array_values(array_filter(
+            $booted->getRoutes(),
+            static fn(MatchedRoute $route): bool => $route->className !== WebAuthnRegistrationController::class,
+        ));
+        self::assertCount(count($booted->getRoutes()) - 2, $kept);
+        self::assertContains(WebAuthnController::class, array_map(
+            static fn(MatchedRoute $route): string => $route->className,
+            $kept,
+        ));
+
+        self::assertSame($kept, WebAuthnFactory::router(new ArrayConfig([]), $booted)->getRoutes());
+        foreach (['open', 'authenticated'] as $mode) {
+            self::assertSame($booted, WebAuthnFactory::router(new ArrayConfig([
+                RegistrationMode::KEY => $mode,
+            ]), $booted));
+        }
+    }
+
+    /**
+     * Passkeys désactivées, le routeur perd toutes les routes WebAuthn et garde les autres,
+     * dans le même ordre : un chemin de cérémonie tombe sur l'attrape-tout.
      */
     #[Test]
     public function disabled_passkeys_drop_the_webauthn_routes(): void
@@ -309,9 +374,13 @@ final class WebAuthnFactoryTest extends AbstractTestCase
         $booted = new Router(APP_ROOT . '/src/Controller')->boot(new Container());
         $kept = array_values(array_filter(
             $booted->getRoutes(),
-            static fn(MatchedRoute $route): bool => $route->className !== WebAuthnController::class,
+            static fn(MatchedRoute $route): bool => !in_array(
+                $route->className,
+                [WebAuthnController::class, WebAuthnRegistrationController::class],
+                true,
+            ),
         ));
-        self::assertNotSame($kept, $booted->getRoutes());
+        self::assertCount(count($booted->getRoutes()) - 3, $kept);
 
         $router = WebAuthnFactory::router(new ArrayConfig([WebAuthnFactory::ENABLED_KEY => false]), $booted);
 
@@ -325,7 +394,7 @@ final class WebAuthnFactoryTest extends AbstractTestCase
         $hello = $router->matchRequest(new ServerRequestFactory()->createServerRequest('GET', 'https://localhost/'));
         self::assertSame('index', $hello?->method);
 
-        self::assertSame($booted, WebAuthnFactory::router(new ArrayConfig([]), $booted));
+        self::assertSame($booted, WebAuthnFactory::router(new ArrayConfig([]), $booted, Constant::ENV_DEV));
     }
 
     /**

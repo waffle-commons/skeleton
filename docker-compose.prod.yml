@@ -1,3 +1,6 @@
+# Ni container_name ni image : Compose nomme le conteneur et l'image d'après le projet
+# (<projet>-php-1, <projet>-php). L'image contient le code de l'application : sous un nom
+# fixe, le build d'un deuxième projet remplacerait celle du premier sur le même hôte.
 services:
   php:
     # Construction à partir du stage 'prod' du Dockerfile.
@@ -6,8 +9,6 @@ services:
       context: .
       dockerfile: ./docker/Dockerfile
       target: prod
-    image: waffle-app:prod
-    container_name: waffle-app-prod
     # Durcissement (Beta6 audit FIX-01 #13) : le conteneur ne tourne plus root
     # (cf. la stage 'prod' du Dockerfile — utilisateur non-root dédié), le
     # système de fichiers racine est immuable au runtime, et l'escalade de
@@ -68,10 +69,11 @@ services:
     # Docker tue le conteneur 10 s après SIGTERM par défaut : laisser shutdown_delay (5 s)
     # puis grace_period (25 s) s'écouler avant le SIGKILL.
     stop_grace_period: 35s
-    # Exposition des ports.
+    # Exposition HTTP, HTTPS et HTTP/3 (UDP), sur toutes les interfaces de l'hôte. Ports
+    # réglables : HTTP_PORT (80), HTTPS_PORT (443) et HTTP3_PORT (443).
     ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+      - "${HTTP3_PORT:-443}:443/udp"
     # Politique de redémarrage en production.
     restart: always

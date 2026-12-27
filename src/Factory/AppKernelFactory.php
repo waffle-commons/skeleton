@@ -185,10 +185,11 @@ final class AppKernelFactory
 
         // 5t. Télémétrie (AXE 5 / OBS-02) — endpoint /waffle-metrics + métriques de
         //     requête. Compteurs en mémoire partagée APCu (jamais sur le tas worker) ;
-        //     repli no-op (NullMetricsRegistry) sans APCu. Placé tôt : /waffle-metrics
-        //     court-circuite avant le pipeline applicatif et applique sa propre sécurité
-        //     fail-closed, réglée par `waffle.telemetry.metrics.*` (S-A01-08) : le jeton
-        //     porteur ou une adresse de la liste, rien par défaut (MetricsFactory). Le
+        //     repli no-op (NullMetricsRegistry) sans APCu. Placé tôt : /waffle-metrics répond
+        //     avant le pipeline applicatif et applique sa propre sécurité fail-closed, réglée
+        //     par `waffle.telemetry.metrics.*` (S-A01-08) : le jeton porteur ou une adresse de
+        //     la liste, rien par défaut (MetricsFactory). Une requête refusée continue vers
+        //     l'application, qui lui répond comme à un chemin inconnu. Le
         //     TracingMiddleware ouvre le span serveur racine (extraction du `traceparent`
         //     entrant) et compte requêtes + durées (no-op tant que le tracer est le NullTracer).
         $metricStore = MetricsFactory::store();
@@ -738,10 +739,12 @@ final class AppKernelFactory
             throw new RuntimeException('Le gestionnaire CSRF manque au conteneur.');
         }
 
-        // Passkeys désactivées (`waffle.auth.webauthn.enabled: false`), ses routes WebAuthn sont retirées.
+        // Les routes WebAuthn que la configuration ferme sont retirées : toutes avec
+        // `waffle.auth.webauthn.enabled: false`, l'enrôlement seul avec `registration: disabled`.
         $router = WebAuthnFactory::router(
             $a->settings->config,
             new Router($a->settings->root . DIRECTORY_SEPARATOR . $controllersPath)->boot(container: $secureContainer),
+            $a->settings->env,
         );
 
         // Création du middleware de pont et ajout dans le stack.

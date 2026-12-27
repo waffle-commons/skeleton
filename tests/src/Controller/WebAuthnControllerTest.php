@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace AppTests\Controller;
 
 use App\Controller\WebAuthnController;
+use App\Controller\WebAuthnRegistrationController;
 use App\Security\WebAuthn\CacheSharedStore;
+use App\Security\WebAuthn\RegistrationMode;
+use App\Security\WebAuthn\RegistrationPolicy;
 use App\Security\WebAuthn\SharedChallengeStore;
 use App\Security\WebAuthn\SharedCredentialRepository;
 use App\Security\WebAuthn\SharedRegistrationStore;
@@ -13,6 +16,7 @@ use App\Security\WebAuthn\SharedStoreInterface;
 use AppTests\AbstractTestCase;
 use LogicException;
 use PHPUnit\Framework\Attributes\Test;
+use Psr\Http\Message\ServerRequestInterface;
 use Waffle\Commons\Auth\WebAuthn\AssertionOptions;
 use Waffle\Commons\Auth\WebAuthn\RegisteredCredential;
 use Waffle\Commons\Auth\WebAuthn\RegistrationOptions;
@@ -51,6 +55,25 @@ final class WebAuthnControllerTest extends AbstractTestCase
         $controller->setResponseFactory(new ResponseFactory());
 
         return $controller;
+    }
+
+    private function registration(): WebAuthnRegistrationController
+    {
+        $controller = new WebAuthnRegistrationController();
+        $controller->setResponseFactory(new ResponseFactory());
+
+        return $controller;
+    }
+
+    /** L'enrôlement ouvert à tous de la démonstration. */
+    private static function policy(): RegistrationPolicy
+    {
+        return new RegistrationPolicy(RegistrationMode::Open);
+    }
+
+    private static function request(string $path): ServerRequestInterface
+    {
+        return new ServerRequestFactory()->createServerRequest('POST', 'https://localhost/webauthn/' . $path);
     }
 
     /**
@@ -114,7 +137,12 @@ final class WebAuthnControllerTest extends AbstractTestCase
     #[Test]
     public function register_start_issues_attestation_options_with_an_opaque_handle(): void
     {
-        $response = $this->controller()->registerStart($this->ceremony(), $this->registrations());
+        $response = $this->registration()->start(
+            self::request('register-start'),
+            $this->ceremony(),
+            $this->registrations(),
+            self::policy(),
+        );
 
         self::assertSame(200, $response->getStatusCode());
 
@@ -134,23 +162,25 @@ final class WebAuthnControllerTest extends AbstractTestCase
         $ceremony = $this->ceremony();
         /** @var array{ceremony_id: string} $started */
         $started = json_decode(
-            (string) $this->controller()->registerStart($ceremony, $this->registrations())->getBody(),
+            (string) $this
+                ->registration()
+                ->start(self::request('register-start'), $ceremony, $this->registrations(), self::policy())
+                ->getBody(),
             associative: true,
             flags: JSON_THROW_ON_ERROR,
         );
-        $finish = static fn(): \Psr\Http\Message\ServerRequestInterface => new ServerRequestFactory()
-            ->createServerRequest('POST', 'https://localhost/webauthn/register-finish')
-            ->withHeader(WebAuthnController::REGISTRATION_HEADER, $started['ceremony_id'])
+        $finish = static fn(): ServerRequestInterface => self::request('register-finish')
+            ->withHeader(WebAuthnRegistrationController::HEADER, $started['ceremony_id'])
             ->withBody(new StreamFactory()->createStream('{"valide":true}'));
 
-        $response = $this->controller()->registerFinish($finish(), $ceremony);
+        $response = $this->registration()->finish($finish(), $ceremony, self::policy());
 
         self::assertSame(201, $response->getStatusCode());
         self::assertNotNull(new SharedCredentialRepository($this->store)->findByCredentialId('cred-1'));
 
         // Rejouée, la cérémonie est inconnue : ses options ont été consommées.
         $this->expectException(InvalidWebAuthnRegistrationExceptionInterface::class);
-        $this->controller()->registerFinish($finish(), $ceremony);
+        $this->registration()->finish($finish(), $ceremony, self::policy());
     }
 
     #[Test]

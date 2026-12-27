@@ -29,6 +29,9 @@ interface SharedStoreInterface
      */
     public function take(string $key): ?string;
 
-    /** Remplace la valeur de `$key` seulement si elle vaut encore `$expected`. */
+    /**
+     * Remplace la valeur de `$key` seulement si elle vaut encore `$expected`. Redis garde
+     * l'expiration de l'entrée ; le cache PSR-16, qui ne sait pas la lire, la retire.
+     */
     public function compareAndSwap(string $key, string $expected, string $value): bool;
 }

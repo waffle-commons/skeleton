@@ -128,7 +128,7 @@ final class MetricsFactory
         return ConfigList::strings($config, self::KEY . 'allowed_ips');
     }
 
-    /** `/waffle-metrics`, fail-closed (404 hors de la règle d'accès). */
+    /** `/waffle-metrics`, fail-closed : hors de la règle d'accès, un chemin inconnu comme un autre. */
     public static function middleware(
         ConfigInterface $config,
         MetricsRegistryInterface $registry,

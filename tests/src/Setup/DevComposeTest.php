@@ -8,9 +8,10 @@ use AppTests\AbstractTestCase;
 use PHPUnit\Framework\Attributes\Test;
 
 /**
- * La pile de développement (docker-compose.yml) : Redis et PostgreSQL ne sont
- * publiés que sur la boucle locale de l'hôte, et chacun exige le mot de passe
- * généré dans .env, sans valeur de repli connue. Une deuxième pile tourne à côté
+ * La pile de développement (docker-compose.yml) : aucun service n'est publié
+ * ailleurs que sur la boucle locale de l'hôte, sauf choix écrit dans .env ; Redis et
+ * PostgreSQL exigent chacun le mot de passe généré dans .env, sans valeur de repli
+ * connue. Une deuxième pile tourne à côté
  * (un autre projet, la pile de développement du framework) : aucun nom de conteneur
  * fixe, et chaque port de l'hôte se règle dans .env, avec le même défaut que
  * .env.example.
@@ -18,30 +19,35 @@ use PHPUnit\Framework\Attributes\Test;
 final class DevComposeTest extends AbstractTestCase
 {
     #[Test]
-    public function the_data_services_are_published_on_loopback_only(): void
+    public function every_port_is_published_on_loopback_only(): void
     {
-        $services = self::services();
+        $published = [];
+        foreach (self::services() as $service) {
+            array_push($published, ...array_values((array) ($service['ports'] ?? [])));
+        }
 
-        self::assertSame(['127.0.0.1:${REDIS_PUBLISHED_PORT:-6379}:6379'], $services['waffle-redis']['ports'] ?? null);
-        self::assertSame(['127.0.0.1:${DB_PUBLISHED_PORT:-5432}:5432'], $services['waffle-postgres']['ports'] ?? null);
+        self::assertSame(
+            [
+                '${HTTP_BIND_ADDRESS:-127.0.0.1}:${HTTP_PORT:-80}:80',
+                '${HTTP_BIND_ADDRESS:-127.0.0.1}:${HTTPS_PORT:-443}:443',
+                '${HTTP_BIND_ADDRESS:-127.0.0.1}:${HTTP3_PORT:-443}:443/udp',
+                '127.0.0.1:${REDIS_PUBLISHED_PORT:-6379}:6379',
+                '127.0.0.1:${DB_PUBLISHED_PORT:-5432}:5432',
+            ],
+            $published,
+        );
     }
 
     #[Test]
     public function a_second_stack_runs_beside_this_one(): void
     {
-        $services = self::services();
-
-        foreach ($services as $name => $service) {
+        foreach (self::services() as $name => $service) {
             self::assertArrayNotHasKey('container_name', $service, $name);
         }
 
-        self::assertSame(
-            ['${HTTP_PORT:-80}:80', '${HTTPS_PORT:-443}:443', '${HTTP3_PORT:-443}:443/udp'],
-            $services['php']['ports'] ?? null,
-        );
-
         $example = (string) file_get_contents(dirname(__DIR__, 3) . '/.env.example');
         foreach ([
+            'HTTP_BIND_ADDRESS=127.0.0.1',
             'HTTP_PORT=80',
             'HTTPS_PORT=443',
             'HTTP3_PORT=443',

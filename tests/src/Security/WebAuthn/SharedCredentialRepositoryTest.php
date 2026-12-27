@@ -82,7 +82,13 @@ final class SharedCredentialRepositoryTest extends AbstractTestCase
         $this->expectException(InvalidWebAuthnRegistrationException::class);
         $this->expectExceptionMessage('Cet identifiant WebAuthn est déjà enregistré.');
 
-        $repository->save(new RegisteredCredential('id-1', 'k2', 'user-b', 0));
+        try {
+            $repository->save(new RegisteredCredential('id-1', 'k2', 'user-b', 0));
+        } finally {
+            // Le refus ne donne rien au second utilisateur, et ne retire rien au premier.
+            self::assertSame([], $repository->findByUserHandle('user-b'));
+            self::assertCount(1, $repository->findByUserHandle('user-a'));
+        }
     }
 
     #[Test]
@@ -234,21 +240,58 @@ final class SharedCredentialRepositoryTest extends AbstractTestCase
         }
     }
 
-    /** Une écriture concurrente qui change sans cesse l'index fait échouer l'enregistrement. */
+    /**
+     * Une écriture concurrente qui change sans cesse l'index fait échouer l'enregistrement,
+     * et la passkey refusée n'est écrite nulle part (M-app-06).
+     */
     #[Test]
     public function a_user_index_that_keeps_changing_refuses_the_save(): void
     {
+        $written = [];
         $store = $this->createStub(SharedStoreInterface::class);
         $store
             ->method('putIfAbsent')
-            ->willReturnCallback(static fn(string $key): bool => str_starts_with($key, 'cred_'));
+            ->willReturnCallback(static function (string $key) use (&$written): bool {
+                $written[] = $key;
+
+                return true;
+            });
         $store->method('get')->willReturn('[]');
         $store->method('compareAndSwap')->willReturn(false);
 
         $this->expectException(InvalidWebAuthnRegistrationException::class);
         $this->expectExceptionMessageMatches('/a changé sans cesse/');
 
-        new SharedCredentialRepository($store)->save(new RegisteredCredential('id-1', 'k1', 'user-a', 0));
+        try {
+            new SharedCredentialRepository($store)->save(new RegisteredCredential('id-1', 'k1', 'user-a', 0));
+        } finally {
+            self::assertSame([], $written);
+        }
+    }
+
+    /** La durée de vie du dépôt porte sur la passkey et sur l'index de son utilisateur. */
+    #[Test]
+    public function a_lifetime_covers_the_passkey_and_its_index(): void
+    {
+        foreach ([SharedCredentialRepository::DEMO_TTL, null] as $lifetime) {
+            $lifetimes = [];
+            $store = $this->createStub(SharedStoreInterface::class);
+            $store
+                ->method('putIfAbsent')
+                ->willReturnCallback(static function (string $key, string $value, ?int $ttl = null) use (
+                    &$lifetimes,
+                ): bool {
+                    $lifetimes[substr($key, 0, 5)] = $ttl;
+
+                    return $value !== '';
+                });
+
+            new SharedCredentialRepository($store, $lifetime)->save(
+                new RegisteredCredential('id-1', 'k1', 'user-a', 0),
+            );
+
+            self::assertSame(['user_' => $lifetime, 'cred_' => $lifetime], $lifetimes);
+        }
     }
 
     private static function overwriteAll(CacheSharedStore $store, string $raw): void

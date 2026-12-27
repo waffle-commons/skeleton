@@ -22,6 +22,8 @@ use Waffle\Commons\Contracts\Auth\WebAuthn\SignCountCompareAndSetInterface;
  *
  * - `save()` n'écrit un identifiant qu'une fois (SET NX sur Redis) : un second
  *   enregistrement du même identifiant est refusé, même concurrent.
+ * - `$ttl` borne la vie d'une passkey et de l'index de son utilisateur : celles qu'un
+ *   enrôlement ouvert à tous crée expirent ({@see self::DEMO_TTL}).
  * - {@see SignCountCompareAndSetInterface} : le compteur de signatures avance par
  *   comparaison et remplacement, si bien que deux assertions concurrentes d'un
  *   authentificateur cloné ne passent pas toutes les deux.
@@ -37,6 +39,9 @@ final readonly class SharedCredentialRepository implements
     CredentialRepositoryInterface,
     SignCountCompareAndSetInterface
 {
+    /** Vie d'une passkey de démonstration, en secondes : un jour. */
+    public const int DEMO_TTL = 86_400;
+
     private const string CREDENTIAL_PREFIX = 'cred_';
 
     private const string USER_PREFIX = 'user_';
@@ -54,8 +59,10 @@ final readonly class SharedCredentialRepository implements
      */
     private const int CAS_ATTEMPTS = 8;
 
+    /** @param int|null $ttl Vie d'une passkey, en secondes ; null : jusqu'à son effacement. */
     public function __construct(
         private SharedStoreInterface $store,
+        private ?int $ttl = null,
     ) {}
 
     #[\Override]
@@ -87,17 +94,23 @@ final readonly class SharedCredentialRepository implements
     }
 
     /**
-     * @throws InvalidWebAuthnRegistrationException L'identifiant est déjà enregistré.
+     * L'index de l'utilisateur d'abord, la passkey ensuite : un enregistrement refusé ou
+     * interrompu n'en laisse jamais une utilisable. Au pire, l'index garde un identifiant
+     * sans passkey, que {@see self::findByUserHandle()} ignore (M-app-06).
+     *
+     * @throws InvalidWebAuthnRegistrationException L'identifiant est déjà enregistré, ou
+     *                                              l'index a changé sans cesse.
      * @throws JsonException
      */
     #[\Override]
     public function save(RegisteredCredentialInterface $credential): void
     {
-        if (!$this->store->putIfAbsent(self::credentialKey($credential->credentialId()), self::encode($credential))) {
+        $this->index($credential->userHandle(), $credential->credentialId());
+
+        $key = self::credentialKey($credential->credentialId());
+        if (!$this->store->putIfAbsent($key, self::encode($credential), $this->ttl)) {
             throw new InvalidWebAuthnRegistrationException('Cet identifiant WebAuthn est déjà enregistré.');
         }
-
-        $this->index($credential->userHandle(), $credential->credentialId());
     }
 
     /**
@@ -188,7 +201,9 @@ final readonly class SharedCredentialRepository implements
             $next = json_encode(array_values(array_unique($ids)), JSON_THROW_ON_ERROR);
 
             if (
-                $raw === null ? $this->store->putIfAbsent($key, $next) : $this->store->compareAndSwap($key, $raw, $next)
+                $raw === null
+                    ? $this->store->putIfAbsent($key, $next, $this->ttl)
+                    : $this->store->compareAndSwap($key, $raw, $next)
             ) {
                 return;
             }

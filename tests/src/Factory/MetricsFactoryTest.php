@@ -25,7 +25,8 @@ use Waffle\Commons\Telemetry\Metric\MetricsRegistry;
 /**
  * L'accès à /waffle-metrics et au rapport de /readyz (S-A01-08) : piloté par la
  * configuration, sans liste d'adresses par défaut. Sans jeton ni adresse
- * configurés, l'endpoint répond 404 à tous, boucle locale comprise.
+ * configurés, l'endpoint n'existe pour personne, boucle locale comprise : l'application
+ * reçoit la requête, comme pour tout autre chemin (ici, elle répond 418).
  */
 final class MetricsFactoryTest extends AbstractTestCase
 {
@@ -38,7 +39,7 @@ final class MetricsFactoryTest extends AbstractTestCase
 
         self::assertNull(MetricsFactory::token($config));
         self::assertSame([], MetricsFactory::allowedIps($config));
-        self::assertSame(404, $this->scrape(new ArrayConfig([]), '127.0.0.1')->getStatusCode());
+        self::assertSame(418, $this->scrape(new ArrayConfig([]), '127.0.0.1')->getStatusCode());
     }
 
     #[Test]
@@ -56,7 +57,7 @@ final class MetricsFactoryTest extends AbstractTestCase
         self::assertSame(['10.0.0.5'], MetricsFactory::allowedIps($config));
         self::assertSame(200, $this->scrape($config, '10.0.0.5')->getStatusCode());
         self::assertSame(200, $this->scrape($config, '203.0.113.9', 'Bearer ' . $token)->getStatusCode());
-        self::assertSame(404, $this->scrape($config, '203.0.113.9')->getStatusCode());
+        self::assertSame(418, $this->scrape($config, '203.0.113.9')->getStatusCode());
     }
 
     /**
@@ -127,7 +128,7 @@ final class MetricsFactoryTest extends AbstractTestCase
         }
 
         $config = new ArrayConfig([self::KEY . 'token' => $token, 'waffle.env' => Constant::ENV_DEV]);
-        self::assertSame(404, $this->scrape($config, '203.0.113.9', 'Bearer ' . $token)->getStatusCode());
+        self::assertSame(418, $this->scrape($config, '203.0.113.9', 'Bearer ' . $token)->getStatusCode());
     }
 
     #[Test]
