@@ -91,7 +91,8 @@ waffle:
       # n'y coûte rien. Après `capacity` refus en `period_seconds`, l'adresse reçoit 429
       # pendant une période dès qu'elle présente un identifiant, valide compris : relevez
       # la capacité si beaucoup de clients partagent une adresse et ne renouvellent leur
-      # jeton qu'une fois refusés.
+      # jeton qu'une fois refusés. Un proxy absent de `trusted_proxies` compte pour une
+      # seule adresse : les refus d'un seul client y bloquent tous les autres.
       pre_auth:
         enabled: true
         capacity: 10
