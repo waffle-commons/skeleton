@@ -28,11 +28,20 @@ final class RedisPoolFactory
      */
     private const array SCHEMES = ['redis' => false, 'rediss' => true, 'tls' => true];
 
+    /** Les délais que le client du cache (Predis) lit dans son DSN, sans effet ici. */
+    private const array CACHE_TIMEOUTS = ['timeout' => true, 'read_write_timeout' => true];
+
     /**
      * Construit le pool à partir d'un DSN `redis://[[utilisateur]:mot-de-passe@]hôte[:port]`,
      * ou `rediss://…` (`tls://…`) pour une connexion TLS dont le certificat et le nom
      * d'hôte sont vérifiés. Un utilisateur ACL part avec son mot de passe
      * (`AUTH utilisateur mot-de-passe`) ; tout autre schéma est refusé.
+     *
+     * Le pool sert toujours la base 0. Il refuse un DSN qui porte un index de base (`/2`,
+     * que lit pourtant le client du cache), un paramètre ou un fragment, plutôt que de
+     * mélanger en silence les données de deux applications. Seuls passent les deux délais
+     * du cache (`?timeout=…&read_write_timeout=…`) : les deux clients partagent souvent
+     * REDIS_DSN, et ce pool garde les siens.
      *
      * Comme le pool PDO, il n'ouvre une connexion que lorsqu'on lui en emprunte
      * une, et la sonde `PING` écarte une connexion morte avant de la prêter. La
@@ -40,9 +49,10 @@ final class RedisPoolFactory
      * `$readTimeout` secondes ; `null` garde le délai de PHP, pour un client qui
      * fait des lectures bloquantes plus longues (un `queue:work`, par exemple).
      *
-     * @throws InvalidArgumentException Si le DSN est illisible ou que son schéma n'est pas
-     *                                  accepté (son contenu n'est pas repris dans le message :
-     *                                  il peut porter un mot de passe).
+     * @throws InvalidArgumentException Si le DSN est illisible, que son schéma n'est pas accepté
+     *                                  ou qu'il porte un chemin, un fragment ou un paramètre
+     *                                  (son contenu n'est pas repris dans le message : il peut
+     *                                  porter un mot de passe).
      */
     public static function create(
         #[\SensitiveParameter]
@@ -57,6 +67,18 @@ final class RedisPoolFactory
         $scheme = strtolower($parts['scheme'] ?? '');
         if (!array_key_exists($scheme, self::SCHEMES)) {
             throw new InvalidArgumentException('Le schéma du DSN Redis doit être redis://, rediss:// ou tls://.');
+        }
+
+        $options = [];
+        parse_str($parts['query'] ?? '', $options);
+        if (
+            ($parts['path'] ?? '/') !== '/'
+            || array_key_exists('fragment', $parts)
+            || array_diff_key($options, self::CACHE_TIMEOUTS) !== []
+        ) {
+            throw new InvalidArgumentException(
+                'Le DSN Redis du pool ne doit porter ni chemin, ni fragment, ni autre paramètre que timeout et read_write_timeout : la base est toujours la 0.',
+            );
         }
 
         $host = $parts['host'] ?? '127.0.0.1';

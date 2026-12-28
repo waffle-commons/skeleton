@@ -85,7 +85,7 @@ waffle:
       period_seconds: 60
       on_storage_failure: 'open'
       trusted_proxies: []
-      redis_dsn: '%env(REDIS_DSN)%'    # redis[s]://[[utilisateur]:mot-de-passe@]hôte[:port]
+      redis_dsn: '%env(REDIS_DSN)%'    # redis[s]://[[utilisateur]:mot-de-passe@]hôte[:port], base 0
       # Seau pré-authentification, devant le pont d'authentification : il compte les
       # identifiants refusés, par IP cliente. Une requête acceptée, ou sans identifiant,
       # n'y coûte rien. Après `capacity` refus en `period_seconds`, l'adresse reçoit 429
@@ -142,7 +142,7 @@ waffle:
       window_seconds: 60
       cool_down_seconds: 30
       half_open_trials: 1
-      redis_dsn: '%env(REDIS_DSN)%'    # redis://[:mot-de-passe@]hôte[:port]
+      redis_dsn: '%env(REDIS_DSN)%'    # redis[s]://[[utilisateur]:mot-de-passe@]hôte[:port], base 0
   # Pont d'Authentification Universel (RFC-021, paquet waffle-commons/auth).
   auth:
     # Secret partagé du pont : la racine de ses clés, une par usage (S-A04-03,

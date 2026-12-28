@@ -74,6 +74,10 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - The development stack (`docker-compose.yml`) runs beside another project's, or the framework's own: it no longer fixes `container_name` (`waffle-app-dev`, and `waffle-redis` and `waffle-postgres`, the framework dev stack's own names), so Compose names the containers after the project, and every host port comes from `.env`, with today's value as the default: `HTTP_PORT`, `HTTPS_PORT` and `HTTP3_PORT` (which `.env.example` listed but nothing read), and the new `REDIS_PUBLISHED_PORT` and `DB_PUBLISHED_PORT`. Inside the stack the services still reach each other by service name. A command in the container is now `docker compose exec php <command>`.
 
 ### Changed
+- **A Redis address that names a database stops the boot.** `RedisPoolFactory`, behind the rate limiter, the circuit
+  breakers and the passkeys, always uses database 0 and ignored the end of `redis://host:6379/2`: two applications
+  that thought themselves apart shared their data. It now refuses a path, a fragment and any option, except the two
+  time limits the cache reads from the same address (`?timeout=…&read_write_timeout=…`).
 - **Who may register a passkey is a setting, `waffle.auth.webauthn.registration`.** `open` lets anyone register one, kept for a day: the default in `dev` and `test`. `authenticated` lets a signed-in account register its own. `disabled` removes the two registration routes: the default in every other environment, `prod` included, so set `authenticated` there when your users register passkeys. The routes keep their paths and names, in the new `WebAuthnRegistrationController`; `WebAuthnController` keeps the login.
 - The development stack publishes its web ports on `127.0.0.1`: set `HTTP_BIND_ADDRESS` in `.env` to reach it from another machine.
 - The production stack (`docker-compose.prod.yml`) fixes neither an image name nor container names, so two projects on one host keep their own, and its ports come from `HTTP_PORT`, `HTTPS_PORT` and `HTTP3_PORT`, with 80 and 443 as defaults.
