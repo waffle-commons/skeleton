@@ -9,7 +9,7 @@ use AppTests\AbstractTestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use Waffle\Commons\Contracts\Exception\Validation\ValidationExceptionInterface;
-use Waffle\Exception\ValidationException;
+use Waffle\Commons\Utils\Exception\ValidationException;
 
 final class HelloInputTest extends AbstractTestCase
 {

@@ -16,7 +16,7 @@ use Waffle\Commons\Contracts\Security\SubjectResolverInterface;
  * branché votre propre implémentation (voir AppKernelFactory, étape 4). Cette
  * classe illustre le contrat : exposer les paramètres de route bruts comme
  * sujet est un point de départ pédagogique, PAS une pratique de production —
- * un voter qui attend une entité recevrait ici un tableau contrôlé par le
+ * un voter qui attend une entité recevrait ici des valeurs contrôlées par le
  * client. Une fois câblé, le SecureContainer l'invoque paresseusement,
  * post-routage / pré-dispatch, et seulement si l'action dispatchée porte au
  * moins un #[Voter] — les routes #[PublicAccess] sans voter ne sollicitent
@@ -37,17 +37,29 @@ use Waffle\Commons\Contracts\Security\SubjectResolverInterface;
  */
 final readonly class RouteParamSubjectResolver implements SubjectResolverInterface
 {
+    /**
+     * Le contrat accepte tout sujet objet ; ce gabarit n'en rend qu'une forme, et le
+     * dit (un retour covariant) : les paramètres nommés de la route
+     * ({@see RouteParams}), ou null.
+     */
     #[\Override]
-    public function resolve(ServerRequestInterface $request): mixed
+    public function resolve(ServerRequestInterface $request): ?RouteParams
     {
         // Les paramètres de la route appariée, posés par la CoreRoutingMiddleware
         // sous le nom que fixe le contrat (`_params`).
+        // Seules les paires nommées de chaînes sont gardées : c'est la forme qu'un
+        // segment d'URL donne à un paramètre.
         $params = $request->getAttribute(Constant::ATTR_PARAMS);
-        if (!is_array($params) || $params === []) {
-            // Route sans ressource : null ⇒ les voters votent sur la requête.
-            return null;
+        $subject = [];
+        foreach (is_array($params) ? $params : [] as $name => $value) {
+            if (!is_string($name) || !is_string($value)) {
+                continue;
+            }
+
+            $subject[$name] = $value;
         }
 
-        return $params;
+        // Route sans ressource : null ⇒ les voters votent sur la requête.
+        return $subject === [] ? null : new RouteParams($subject);
     }
 }

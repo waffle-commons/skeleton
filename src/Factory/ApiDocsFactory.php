@@ -43,6 +43,7 @@ final class ApiDocsFactory
             return;
         }
 
-        $stack->add(new ApiDocsMiddleware($router, $responseFactory, $streamFactory, self::TITLE));
+        // `enabled` suit le mode debug : par défaut, le middleware ne sert rien.
+        $stack->add(new ApiDocsMiddleware($router, $responseFactory, $streamFactory, self::TITLE, enabled: $debug));
     }
 }

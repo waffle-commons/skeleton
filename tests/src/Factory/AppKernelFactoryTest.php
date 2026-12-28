@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace AppTests\Factory;
 
 use App\Factory\AppKernelFactory;
+use App\Factory\SecretFactory;
 use AppTests\AbstractTestCase;
 use PHPUnit\Framework\Attributes\Test;
 use Psr\Http\Client\ClientInterface;
@@ -59,6 +60,19 @@ final class AppKernelFactoryTest extends AbstractTestCase
         AppKernelFactory::create(env: Constant::ENV_PROD, debug: true);
     }
 
+    /**
+     * `staging` n'est pas un environnement de développement : debug y est refusé
+     * comme en production, avant même la lecture des secrets.
+     */
+    #[Test]
+    public function create_throws_when_staging_and_debug_coincide(): void
+    {
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessageMatches('/APP_DEBUG/');
+
+        AppKernelFactory::create(env: Constant::ENV_STAGING, debug: true);
+    }
+
     #[Test]
     public function create_boots_when_prod_and_debug_is_false(): void
     {
@@ -66,6 +80,22 @@ final class AppKernelFactoryTest extends AbstractTestCase
         putenv('WAFFLE_AUTH_SECRET=' . self::ephemeralSecret());
 
         $kernel = AppKernelFactory::create(env: Constant::ENV_PROD, debug: false);
+
+        self::assertInstanceOf(KernelInterface::class, $kernel);
+    }
+
+    /**
+     * Un projet de développement qui garde le marqueur de .env.example démarre : le
+     * secret du pont, que StaticKeyResolver (auth) refuserait, cède la place à un
+     * secret aléatoire propre au processus.
+     */
+    #[Test]
+    public function create_boots_in_dev_with_the_env_example_placeholders(): void
+    {
+        putenv('APP_SECRET=' . SecretFactory::PLACEHOLDER);
+        putenv('WAFFLE_AUTH_SECRET=' . SecretFactory::PLACEHOLDER);
+
+        $kernel = AppKernelFactory::create(env: Constant::ENV_DEV, debug: true);
 
         self::assertInstanceOf(KernelInterface::class, $kernel);
     }

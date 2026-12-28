@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Factory\LoggerFactory;
 use Psr\Http\Client\ClientExceptionInterface;
 use Psr\Http\Message\RequestFactoryInterface;
 use Psr\Http\Message\ResponseInterface;
@@ -11,6 +12,7 @@ use Waffle\Commons\Contracts\HttpClient\ConcurrentClientInterface;
 use Waffle\Commons\Contracts\Routing\Attribute\Route;
 use Waffle\Commons\Contracts\Routing\Constant as Routing;
 use Waffle\Commons\Contracts\Security\Attribute\PublicAccess;
+use Waffle\Commons\Log\Channel\LogChannel;
 use Waffle\Core\BaseController;
 use Waffle\Exception\RenderingException;
 
@@ -50,12 +52,17 @@ final class ConcurrentDemoController extends BaseController
         try {
             $responses = $client->sendRequests($batch);
         } catch (ClientExceptionInterface $error) {
-            // Le fan-out échoue de façon atomique (fail-fast) : on rend l'échec
-            // observable sans masquer la cause (l'ErrorHandler sérialise le reste).
+            // Le fan-out échoue de façon atomique (fail-fast). La cause va au journal : le
+            // message d'un client HTTP nomme des hôtes et des adresses internes, jamais une
+            // réponse publique ne le recopie.
+            LoggerFactory::create(LogChannel::APP)->warning('Fan-out concurrent : lot en échec.', [
+                'exception' => $error,
+            ]);
+
             return $this->jsonResponse(data: [
                 'concurrent' => true,
                 'ok' => false,
-                'reason' => $error->getMessage(),
+                'reason' => 'Services amont indisponibles.',
                 'note' => 'Cibles internes injoignables hors d\'un déploiement complet — l\'API de fan-out reste démontrée.',
             ], status: 502);
         }

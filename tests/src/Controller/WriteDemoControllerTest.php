@@ -9,7 +9,6 @@ use AppTests\AbstractTestCase;
 use PDO;
 use PHPUnit\Framework\Attributes\Test;
 use Waffle\Commons\Contracts\Data\Connection\ConnectionInterface;
-use Waffle\Commons\Contracts\Data\Connection\ConnectionKind;
 use Waffle\Commons\Contracts\Data\Connection\PdoConnectionInterface;
 use Waffle\Commons\Contracts\Data\Connection\RelationalConnectionPoolInterface;
 use Waffle\Commons\Http\Factory\ResponseFactory;
@@ -50,21 +49,9 @@ final class WriteDemoControllerTest extends AbstractTestCase
             }
 
             #[\Override]
-            public function kind(): ConnectionKind
-            {
-                return ConnectionKind::Pdo;
-            }
-
-            #[\Override]
             public function isAlive(): bool
             {
                 return true;
-            }
-
-            #[\Override]
-            public function id(): int
-            {
-                return 1;
             }
         };
 
@@ -94,6 +81,9 @@ final class WriteDemoControllerTest extends AbstractTestCase
 
             #[\Override]
             public function release(ConnectionInterface $connection): void {}
+
+            #[\Override]
+            public function reset(): void {}
         };
     }
 

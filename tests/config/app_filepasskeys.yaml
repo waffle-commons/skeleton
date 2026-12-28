@@ -1,0 +1,18 @@
+# Surcouche de test de l'interrupteur WebAuthn (tests/src/Http/WebAuthnSwitchTest.php).
+#
+# L'environnement `filepasskeys` n'est ni `dev` ni `test` : il reçoit les garde-fous
+# de la production. Son cache est `file`, sans comparaison atomique, et les passkeys y
+# restent activées : le magasin WebAuthn doit donc refuser le démarrage (S-WA-03).
+waffle:
+  security:
+    cookie:
+      secure: true
+  cache:
+    adapter: 'file'
+    directory: '%env(WAFFLE_TEST_CACHE_DIRECTORY)%'
+  auth:
+    webauthn:
+      enabled: true
+  database:
+    driver: 'sqlite'
+    database: ':memory:'

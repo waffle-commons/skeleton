@@ -1,0 +1,9 @@
+# Surcouche de test du refus de démarrage (tests/src/Factory/KernelWiringTest.php).
+#
+# L'environnement `nonatomic` n'est ni `dev` ni `test` : il reçoit les garde-fous de
+# la production. Il garde le cache `array` de tests/config/app.yaml, sans comparaison
+# atomique : le magasin WebAuthn doit donc refuser le démarrage (S-WA-03).
+waffle:
+  security:
+    cookie:
+      secure: true

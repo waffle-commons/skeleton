@@ -7,7 +7,11 @@ namespace AppTests\Discovery;
 use App\Discovery\EventListenerDiscovery;
 use AppTests\AbstractTestCase;
 use AppTests\Fixture\Listener\DemoEvent;
+use AppTests\Fixture\StatefulListener\CountingListener;
 use PHPUnit\Framework\Attributes\Test;
+use Waffle\Commons\Container\Container;
+use Waffle\Commons\Container\Exception\ComplianceException;
+use Waffle\Commons\EventDispatcher\Dispatcher\EventDispatcher;
 use Waffle\Commons\EventDispatcher\Provider\ListenerProvider;
 
 /**
@@ -27,7 +31,7 @@ final class EventListenerDiscoveryTest extends AbstractTestCase
     {
         $provider = new ListenerProvider();
 
-        EventListenerDiscovery::discover($provider, self::FIXTURES . '/inexistant');
+        EventListenerDiscovery::discover($provider, new Container(), self::FIXTURES . '/inexistant');
 
         self::assertSame([], [...$provider->getListenersForEvent(new DemoEvent())]);
     }
@@ -40,10 +44,24 @@ final class EventListenerDiscoveryTest extends AbstractTestCase
         // Le répertoire contient aussi : un événement sans marqueur, une classe
         // portant le marqueur sans implémenter l'interface, un fichier PHP sans
         // classe, et un fichier .txt — tous doivent être ignorés.
-        EventListenerDiscovery::discover($provider, self::FIXTURES);
+        EventListenerDiscovery::discover($provider, new Container(), self::FIXTURES);
 
         $listeners = [...$provider->getListenersForEvent(new DemoEvent())];
         self::assertCount(1, $listeners);
+    }
+
+    /**
+     * `#[AsEventListener(event: X::class, priority: 5)]` avant la déclaration : le
+     * `class` de `X::class` n'est pas une déclaration, l'écouteur est bien trouvé.
+     */
+    #[Test]
+    public function a_class_attribute_naming_its_event_with_class_then_a_named_argument_is_registered(): void
+    {
+        $provider = new ListenerProvider();
+
+        EventListenerDiscovery::discover($provider, new Container(), __DIR__ . '/../Fixture/NamedArgumentListener');
+
+        self::assertCount(1, [...$provider->getListenersForEvent(new DemoEvent())]);
     }
 
     #[Test]
@@ -51,9 +69,41 @@ final class EventListenerDiscoveryTest extends AbstractTestCase
     {
         $provider = new ListenerProvider();
 
-        EventListenerDiscovery::discover($provider, self::FIXTURES);
+        EventListenerDiscovery::discover($provider, new Container(), self::FIXTURES);
         $afterFirstPass = count([...$provider->getListenersForEvent(new DemoEvent())]);
 
         self::assertSame(1, $afterFirstPass);
+    }
+
+    /** Un écouteur vit aussi longtemps que le worker : le conteneur le remet à zéro entre deux requêtes. */
+    #[Test]
+    public function a_listener_keeping_state_is_reset_with_the_container(): void
+    {
+        $container = new Container();
+        $provider = new ListenerProvider();
+        EventListenerDiscovery::discover($provider, $container, __DIR__ . '/../Fixture/StatefulListener');
+        $container->lock();
+
+        $listener = $container->get(CountingListener::class);
+        self::assertInstanceOf(CountingListener::class, $listener);
+        new EventDispatcher($provider)->dispatch(new DemoEvent());
+        $seen = [$listener->seen];
+
+        $container->reset();
+        $seen[] = $listener->seen;
+
+        self::assertSame([1, 0], $seen);
+    }
+
+    #[Test]
+    public function a_listener_leaking_state_is_refused_by_the_development_scan(): void
+    {
+        $container = new Container(strictComplianceScan: true);
+        EventListenerDiscovery::discover(new ListenerProvider(), $container, __DIR__ . '/../Fixture/LeakyListener');
+
+        $this->expectException(ComplianceException::class);
+        $this->expectExceptionMessage('LeakyListener::$seen');
+
+        $container->lock();
     }
 }

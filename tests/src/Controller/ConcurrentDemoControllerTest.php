@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace AppTests\Controller;
 
 use App\Controller\ConcurrentDemoController;
+use App\Factory\LoggerFactory;
 use AppTests\AbstractTestCase;
 use LogicException;
 use PHPUnit\Framework\Attributes\Test;
@@ -21,8 +22,8 @@ use Waffle\Commons\Http\Factory\ResponseFactory;
  * Vitrine du fan-out HTTP concurrent (AXE2 / ASYNC-02).
  *
  * Les deux chemins comptent : le lot résolu (statuts rendus par cible) et
- * l'échec atomique du lot, qui doit rester observable en 502 sans masquer la
- * cause.
+ * l'échec atomique du lot, qui répond 502 avec un motif fixe ; la cause va au
+ * journal, jamais au client.
  */
 final class ConcurrentDemoControllerTest extends AbstractTestCase
 {
@@ -93,18 +94,31 @@ final class ConcurrentDemoControllerTest extends AbstractTestCase
     }
 
     #[Test]
-    public function an_unreachable_batch_fails_atomically_with_a_502(): void
+    public function an_unreachable_batch_answers_a_fixed_502_and_logs_the_cause(): void
     {
-        $failure = new class('cible injoignable') extends RuntimeException implements ClientExceptionInterface {};
+        $failure = new class('cible 10.1.2.3 injoignable') extends RuntimeException implements
+            ClientExceptionInterface {};
+        $configured = getenv(LoggerFactory::STREAM_ENV_KEY);
+        putenv(LoggerFactory::STREAM_ENV_KEY . '=var/log/concurrent-demo-test.log');
+        $log = LoggerFactory::stream();
 
-        $response = $this->controller()->fanOut($this->client(200, $failure), new RequestFactory());
+        try {
+            $response = $this->controller()->fanOut($this->client(200, $failure), new RequestFactory());
+            $logged = (string) file_get_contents($log);
+        } finally {
+            putenv(LoggerFactory::STREAM_ENV_KEY . ($configured === false ? '' : '=' . $configured));
+            if (is_file($log)) {
+                unlink($log);
+            }
+        }
 
         self::assertSame(502, $response->getStatusCode());
 
         /** @var array{concurrent: bool, ok: bool, reason: string, note: string} $payload */
         $payload = json_decode((string) $response->getBody(), associative: true, flags: JSON_THROW_ON_ERROR);
         self::assertFalse($payload['ok']);
-        // La cause n'est pas masquée.
-        self::assertSame('cible injoignable', $payload['reason']);
+        self::assertSame('Services amont indisponibles.', $payload['reason']);
+        self::assertStringNotContainsString('10.1.2.3', (string) $response->getBody());
+        self::assertStringContainsString('cible 10.1.2.3 injoignable', $logged);
     }
 }

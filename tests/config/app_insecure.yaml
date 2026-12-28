@@ -1,0 +1,14 @@
+# Surcouche de test du refus de démarrage (tests/src/Factory/KernelWiringTest.php).
+#
+# L'environnement `insecure` n'est ni `dev` ni `test` : il reçoit les garde-fous de
+# la production. Il ne pose pas `waffle.security.cookie.secure` : le démarrage doit
+# donc être refusé (S-A02-08).
+waffle:
+  trusted_hosts:
+    - localhost
+  # S-WA-03 : la production exige le magasin WebAuthn atomique, donc le cache Redis.
+  # Paresseux, comme les pools : le port 1 n'écoute nulle part, et aucune connexion
+  # n'est ouverte au boot.
+  cache:
+    adapter: 'redis'
+    redis_dsn: 'redis://127.0.0.1:1'

@@ -16,14 +16,40 @@ final class Setup
 {
     /**
      * Secrets remplacés à la création du `.env` : la valeur de `.env.example` est
-     * publique. APP_SECRET et WAFFLE_AUTH_SECRET exigent 32 octets ou plus ; en deçà,
-     * la production refuse de démarrer et le développement tire un secret différent
-     * dans chaque worker, si bien qu'un jeton émis par l'un échoue sur l'autre. La
-     * clé CSRF dérive d'APP_SECRET : WAFFLE_CSRF_SECRET reste vide.
+     * publique. En production, APP_SECRET et WAFFLE_AUTH_SECRET doivent passer
+     * App\Factory\SecretFactory::isStrong(), la règle unique de KeyMaterial (utils) : au
+     * moins 32 octets de matière de clé (l'hexadécimal et le base64 sont décodés
+     * d'abord), dont 10 octets distincts, sans séquence de 8 octets répétée ni
+     * « changeme », sinon elle refuse de démarrer. Cette règle juge la forme, pas le
+     * hasard : une phrase de passe choisie peut la passer. Le secret tiré ici
+     * (32 octets aléatoires, 64 caractères hexadécimaux) y satisfait et porte, lui,
+     * 256 bits aléatoires. En développement,
+     * sous 32 octets, chaque worker tire un secret différent, si bien qu'un jeton émis
+     * par l'un échoue sur l'autre. La
+     * clé CSRF dérive d'APP_SECRET : WAFFLE_CSRF_SECRET reste vide. DB_PASSWORD et
+     * REDIS_PASSWORD protègent les services de développement de docker-compose.yml :
+     * même publiés sur la seule boucle locale, ils n'ont pas de mot de passe connu.
      */
-    private const array SECRET_KEYS = ['APP_SECRET', 'WAFFLE_AUTH_SECRET'];
+    private const array SECRET_KEYS = ['APP_SECRET', 'WAFFLE_AUTH_SECRET', 'DB_PASSWORD', 'REDIS_PASSWORD'];
 
-    private const string SECRET_PLACEHOLDER = 'ChangeMeInProduction';
+    /**
+     * Lignes qui embarquent un secret généré : le marqueur public qu'elles portent
+     * prend la valeur tirée pour la clé nommée (le DSN Redis porte son mot de passe).
+     */
+    private const array EMBEDDED_SECRETS = ['REDIS_DSN' => 'REDIS_PASSWORD'];
+
+    /**
+     * Droits des dossiers var/ : lecture et écriture pour leur propriétaire (vous,
+     * ou root dans le conteneur de développement), lecture pour son groupe, rien
+     * pour les autres. L'umask peut encore les restreindre.
+     */
+    private const int VAR_DIRECTORY_MODE = 0o750;
+
+    /**
+     * Le marqueur public des secrets de `.env.example`, de 32 octets ou plus
+     * (App\Factory\SecretFactory::PLACEHOLDER, que la production refuse : il porte « ChangeMe »).
+     */
+    private const array SECRET_PLACEHOLDERS = ['ChangeMeInProduction-placeholder-32B'];
 
     /**
      * Bloc du .gitignore propre au dépôt du squelette (il ne versionne pas son
@@ -36,8 +62,23 @@ final class Setup
      */
     public static function postCreateProject(): void
     {
-        $rootDir = dirname(__DIR__);
+        self::createProject(dirname(__DIR__));
+    }
 
+    /**
+     * Déclenché après "composer install" et "composer update".
+     */
+    public static function postInstall(): void
+    {
+        self::install(dirname(__DIR__));
+    }
+
+    /**
+     * Prépare le projet de `$rootDir` après sa création : `.env` et ses secrets,
+     * dossiers var/, composer.lock versionné.
+     */
+    public static function createProject(string $rootDir): void
+    {
         self::info('🦁 Configuration du skeleton Waffle Commons...');
 
         self::createEnvFile($rootDir);
@@ -49,12 +90,11 @@ final class Setup
     }
 
     /**
-     * Déclenché après "composer install" et "composer update".
+     * Prépare le projet de `$rootDir` après une installation : dossiers var/, et
+     * `.env` avec ses secrets s'il manque.
      */
-    public static function postInstall(): void
+    public static function install(string $rootDir): void
     {
-        $rootDir = dirname(__DIR__);
-
         self::createVarDirectories($rootDir);
 
         // S'assurer que .env existe (sans écraser un fichier existant) : un clone neuf
@@ -89,8 +129,8 @@ final class Setup
 
     /**
      * Remplace chaque secret resté à sa valeur publique par 32 octets aléatoires
-     * (64 caractères hexadécimaux). Seule la ligne entière `CLÉ=ChangeMeInProduction`
-     * est visée : un secret déjà personnalisé est conservé.
+     * (64 caractères hexadécimaux, qui passent la règle unique des secrets). Seule la
+     * ligne entière `CLÉ=<marqueur>` est visée : un secret déjà personnalisé est conservé.
      */
     private static function generateSecrets(string $rootDir): void
     {
@@ -102,13 +142,35 @@ final class Setup
         }
 
         $generated = [];
+        $values = [];
         foreach (self::SECRET_KEYS as $key) {
-            $pattern = '/^' . preg_quote($key . '=' . self::SECRET_PLACEHOLDER, '/') . '$/m';
-            $updated = preg_replace($pattern, $key . '=' . bin2hex(random_bytes(32)), $content, 1);
+            $value = bin2hex(random_bytes(32));
+            foreach (self::SECRET_PLACEHOLDERS as $placeholder) {
+                $pattern = '/^' . preg_quote($key . '=' . $placeholder, '/') . '$/m';
+                $updated = preg_replace($pattern, $key . '=' . $value, $content, 1);
 
-            if ($updated !== null && $updated !== $content) {
-                $content = $updated;
-                $generated[] = $key;
+                if ($updated !== null && $updated !== $content) {
+                    $content = $updated;
+                    $generated[] = $key;
+                    $values[$key] = $value;
+                    break;
+                }
+            }
+        }
+
+        foreach (self::EMBEDDED_SECRETS as $line => $key) {
+            if (!array_key_exists($key, $values)) {
+                continue;
+            }
+
+            // Le secret est hexadécimal : il entre tel quel dans l'URL du DSN.
+            foreach (self::SECRET_PLACEHOLDERS as $placeholder) {
+                $pattern = '/^(' . preg_quote($line . '=', '/') . '.*)' . preg_quote($placeholder, '/') . '/m';
+                $updated = preg_replace($pattern, '${1}' . $values[$key], $content, 1);
+                if ($updated !== null && $updated !== $content) {
+                    $content = $updated;
+                    break;
+                }
             }
         }
 
@@ -138,13 +200,9 @@ final class Setup
                 continue;
             }
 
-            if (!mkdir($path, 0o777, true) && !is_dir($path)) {
+            if (!mkdir($path, self::VAR_DIRECTORY_MODE, true) && !is_dir($path)) {
                 self::error('Impossible de créer ' . $dir . '.');
-                continue;
             }
-
-            // Inscriptible par l'utilisateur du conteneur, quel qu'il soit (contourne l'umask).
-            chmod($path, 0o777);
         }
 
         self::info(' -> Dossiers var/ garantis présents.');

@@ -73,8 +73,10 @@ final class ProbeEndpointsTest extends AbstractTestCase
     #[Test]
     public function any_other_route_still_meets_the_host_check(): void
     {
-        $response = $this->handle('http://10.1.2.3/reactive/status', '10.1.2.3');
+        $response = $this->handle('http://10.1.2.3/hello/Ada', '10.1.2.3');
 
         self::assertSame(400, $response->getStatusCode());
+        // La réponse d'erreur porte les en-têtes de sécurité : SecureHeaders est le plus extérieur.
+        self::assertSame('nosniff', $response->getHeaderLine('X-Content-Type-Options'));
     }
 }

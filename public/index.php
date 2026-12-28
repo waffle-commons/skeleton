@@ -3,10 +3,13 @@
 declare(strict_types=1);
 
 use App\Factory\AppKernelFactory;
+use App\Factory\FrontControllerGuard;
+use App\Factory\LoggerFactory;
 use Waffle\Commons\Config\DotEnv;
 use Waffle\Commons\Contracts\Constant\Constant;
 use Waffle\Commons\Http\Emitter\ResponseEmitter;
 use Waffle\Commons\Http\Factory\GlobalsFactory;
+use Waffle\Commons\Log\Channel\LogChannel;
 use Waffle\Commons\Runtime\WaffleRuntime;
 
 require_once __DIR__ . '/../vendor/autoload.php';
@@ -27,6 +30,11 @@ $envRegistry = array_merge(new DotEnv(path: $root)->load(), getenv());
 $env = $envRegistry[Constant::APP_ENV] ?? Constant::ENV_PROD;
 $debug = filter_var($envRegistry[Constant::APP_DEBUG] ?? false, FILTER_VALIDATE_BOOL);
 
+// GW-06 : APP_ENV=test est réservé à la suite de tests, qui ne passe pas par ce
+// fichier. Servi, il accepterait le debug et une liste d'hôtes de confiance vide :
+// le contrôleur frontal refuse de démarrer.
+FrontControllerGuard::assertServable($env);
+
 // 1. Contexte & assemblage.
 // On délègue à la Factory la création des implémentations concrètes.
 $kernel = AppKernelFactory::create(env: $env, debug: $debug);
@@ -37,11 +45,14 @@ $kernel = AppKernelFactory::create(env: $env, debug: $debug);
 // injectées explicitement dans le runtime (aucun état statique partagé).
 // MAX_REQUESTS : lu dans le registre d’environnement (processus > .env), comme APP_ENV,
 // jamais dans une superglobale depuis le contrôleur frontal.
-$maxRequests = (int) ($envRegistry['MAX_REQUESTS'] ?? 500);
+// Au moins 1 (le contrat attend un entier positif) : la boucle sert une requête
+// avant de lire le plafond, donc 0 ou une valeur négative valaient déjà 1.
+$maxRequests = max(1, (int) ($envRegistry['MAX_REQUESTS'] ?? 500));
 // SEC-03 (Beta6 audit) : racine de dépôt des uploads — permet à UploadedFile::
 // moveTo() de vérifier le confinement via Assert::within() plutôt que de se fier
 // uniquement à Assert::safePath() (qui ne rejette que les segments littéraux `..`).
-new WaffleRuntime(new GlobalsFactory(uploadBaseDir: $root . '/var/uploads'), new ResponseEmitter())->loop(
-    kernel: $kernel,
-    maxRequests: $maxRequests,
-);
+$globals = new GlobalsFactory(uploadBaseDir: $root . '/var/uploads');
+// Le journal du runtime est la seule trace des pannes hors du gestionnaire d'erreurs :
+// requête malformée, kernel ou émetteur en échec, travail d'après réponse.
+$runtime = new WaffleRuntime($globals, new ResponseEmitter(), LoggerFactory::create(LogChannel::CORE));
+$runtime->loop(kernel: $kernel, maxRequests: $maxRequests);

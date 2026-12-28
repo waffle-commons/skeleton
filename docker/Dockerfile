@@ -4,14 +4,15 @@
 # Waffle Framework - Multi-Stage Dockerfile
 # Supports both Development (with Xdebug) and Production (Optimized).
 #
-ARG FRANKEN_VERSION='1.13.2'
-ARG PHP_VERSION='8'
+ARG FRANKEN_VERSION='1.14.3'
+# 8.5, jamais `8` : depuis FrankenPHP 1.14.0, l'étiquette `php8` désigne PHP 8.6 ; la v1 reste sur 8.5.
+ARG PHP_VERSION='8.5'
 ARG OS='trixie'
 # Digest de l'image de base : une étiquette bouge, un digest non (build reproductible et hors ligne).
 # À changer AVEC FRANKEN_VERSION : Docker résout `étiquette@digest` par le seul digest, donc un digest
-# oublié construit l'ancienne image. Le nouveau : `docker pull dunglas/frankenphp:<version>-php8-trixie`,
+# oublié construit l'ancienne image. Le nouveau : `docker pull dunglas/frankenphp:<version>-php8.5-trixie`,
 # puis `docker image inspect --format '{{index .RepoDigests 0}}'` sur la même étiquette.
-ARG FRANKEN_DIGEST='@sha256:8a7a935deb33959200628497b8201423c8b777d513a62ac1b69a91c624afdb3d'
+ARG FRANKEN_DIGEST='@sha256:844173728f930a0d5ce86a2b75255b32966b57842f2a302c63fa2c13db687ffb'
 
 # -----------------------------------------------------------------------------
 # Stage 1: Base (Shared Runtime)
@@ -87,7 +88,7 @@ RUN echo "xdebug.start_with_request=yes" >> $PHP_INI_DIR/conf.d/docker-php-ext-x
 # Install Composer
 # Version épinglée par digest, comme les autres images : changer la version ET le digest ensemble
 # (Docker résout `tag@digest` par le seul digest ; voir scripts/images-pin.py dans l'umbrella).
-COPY --from=composer:2.10.3@sha256:da624c2c705d54e2f5a9bb77a5dc6c7d091711433ebefd7035672e84c2010fee /usr/bin/composer /usr/bin/composer
+COPY --from=composer:2.11.2@sha256:919efe8e62179c71dfd31fad035fd671fe7454211c6b2aa30a10af0ab4acedba /usr/bin/composer /usr/bin/composer
 
 # Create a non-root user for development (DX Best Practice)
 # This aligns permissions with the host Linux user
@@ -105,7 +106,7 @@ CMD [ "frankenphp", "run", "--config", "/etc/caddy/Caddyfile" ]
 FROM base AS builder
 
 # Même Composer épinglé qu'à l'étape dev.
-COPY --from=composer:2.10.3@sha256:da624c2c705d54e2f5a9bb77a5dc6c7d091711433ebefd7035672e84c2010fee /usr/bin/composer /usr/bin/composer
+COPY --from=composer:2.11.2@sha256:919efe8e62179c71dfd31fad035fd671fe7454211c6b2aa30a10af0ab4acedba /usr/bin/composer /usr/bin/composer
 
 # Copy only manifests to optimize Docker cache
 # Le verrou est facultatif (CARRY-08) : le squelette ne le versionne pas (cible de

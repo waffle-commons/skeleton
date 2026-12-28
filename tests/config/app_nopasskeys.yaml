@@ -1,0 +1,20 @@
+# Surcouche de test de l'interrupteur WebAuthn (tests/src/Http/WebAuthnSwitchTest.php).
+#
+# L'environnement `nopasskeys` n'est ni `dev` ni `test` : il reçoit les garde-fous de
+# la production. Son cache est `file`, sans comparaison atomique, mais les passkeys y
+# sont désactivées : le magasin WebAuthn n'est pas monté, le démarrage aboutit et les
+# routes de cérémonie n'existent pas (S-WA-03). Le cache écrit dans un dossier propre
+# au test, que WebAuthnSwitchTest pose avant le boot et efface ensuite.
+waffle:
+  security:
+    cookie:
+      secure: true
+  cache:
+    adapter: 'file'
+    directory: '%env(WAFFLE_TEST_CACHE_DIRECTORY)%'
+  auth:
+    webauthn:
+      enabled: false
+  database:
+    driver: 'sqlite'
+    database: ':memory:'
