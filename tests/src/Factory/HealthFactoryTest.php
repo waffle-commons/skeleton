@@ -36,6 +36,22 @@ final class HealthFactoryTest extends AbstractTestCase
         self::assertLessThan(3.0, HealthFactory::READINESS_DEADLINE_SECONDS);
     }
 
+    /** Une base commune à toutes les instances les retirerait toutes à la fois : la liste décide seule. */
+    #[Test]
+    public function a_database_that_is_down_counts_only_when_it_is_required(): void
+    {
+        self::assertTrue(self::isReadyWithoutDatabase(new ArrayConfig([])));
+        self::assertTrue(self::isReadyWithoutDatabase(new ArrayConfig(['waffle.health.required' => []])));
+        self::assertFalse(self::isReadyWithoutDatabase(new ArrayConfig(['waffle.health.required' => ['db.pool']])));
+    }
+
+    private static function isReadyWithoutDatabase(ArrayConfig $config): bool
+    {
+        $down = new PDOConnectionPool(factory: static fn(): \PDO => throw new \PDOException('refused'));
+
+        return HealthFactory::readiness($config, $down, new ArrayCache(), new NullMetricsRegistry())->run()->isReady();
+    }
+
     #[Test]
     public function a_redis_cache_is_probed_and_another_is_not(): void
     {

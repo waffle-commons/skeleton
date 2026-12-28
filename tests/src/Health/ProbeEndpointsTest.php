@@ -13,12 +13,12 @@ use Waffle\Commons\Http\Factory\ServerRequestFactory;
 
 /**
  * Sondes d'orchestrateur (OPS-01, RFC-023) servies par le kernel réel : /healthz
- * répond toujours, /readyz rend compte du pool relationnel exigé par
- * `waffle.health.required`, et les deux passent avant le contrôle d'hôte (la sonde
- * kubelet porte l'IP du pod en Host).
+ * répond toujours, /readyz sonde le pool relationnel sans l'exiger, et les deux
+ * passent avant le contrôle d'hôte (la sonde kubelet porte l'IP du pod en Host).
  *
  * La configuration de test pointe la base sur le port 1 de 127.0.0.1, où rien
- * n'écoute : le pool exigé est toujours injoignable, et /readyz doit le dire (503).
+ * n'écoute : la base est toujours injoignable, le rapport de /readyz le dit, et
+ * l'instance reste disponible.
  */
 final class ProbeEndpointsTest extends AbstractTestCase
 {
@@ -43,11 +43,11 @@ final class ProbeEndpointsTest extends AbstractTestCase
     }
 
     #[Test]
-    public function readiness_fails_closed_on_an_unreachable_required_pool(): void
+    public function an_unreachable_database_is_reported_and_leaves_the_instance_ready(): void
     {
         $response = $this->handle('http://localhost/readyz', '127.0.0.1');
 
-        self::assertSame(503, $response->getStatusCode());
+        self::assertSame(200, $response->getStatusCode());
         $report = json_decode((string) $response->getBody(), true, flags: JSON_THROW_ON_ERROR);
         self::assertIsArray($report);
         self::assertSame([], $report['missing'] ?? null);
@@ -55,7 +55,7 @@ final class ProbeEndpointsTest extends AbstractTestCase
         self::assertIsArray($checks);
         $pool = $checks['db.pool'] ?? null;
         self::assertIsArray($pool);
-        self::assertTrue($pool['critical'] ?? null);
+        self::assertFalse($pool['critical'] ?? null);
         self::assertSame('down', $pool['status'] ?? null);
         // Cache « array » en configuration de test : aucune sonde de cache enregistrée.
         self::assertArrayNotHasKey('cache', $checks);
@@ -66,8 +66,8 @@ final class ProbeEndpointsTest extends AbstractTestCase
     {
         $response = $this->handle('http://10.1.2.3/readyz', '203.0.113.9');
 
-        self::assertSame(503, $response->getStatusCode());
-        self::assertSame('{"status":"unavailable"}', (string) $response->getBody());
+        self::assertSame(200, $response->getStatusCode());
+        self::assertSame('{"status":"ok"}', (string) $response->getBody());
     }
 
     #[Test]

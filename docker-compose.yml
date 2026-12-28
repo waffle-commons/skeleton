@@ -40,8 +40,8 @@ services:
     tty: true
     # L'application se connecte à PostgreSQL et à Redis via leurs noms de service
     # (DB_HOST, REDIS_DSN) : on attend qu'ils soient réellement prêts (healthcheck)
-    # avant de démarrer — sans la base, /readyz répond 503 ; sans Redis, tout appel au
-    # cache et aux passkeys échoue.
+    # avant de démarrer — sans la base, toute page qui l'interroge échoue ; sans Redis,
+    # tout appel au cache et aux passkeys.
     depends_on:
       waffle-postgres:
         condition: service_healthy

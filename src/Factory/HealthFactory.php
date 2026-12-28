@@ -30,9 +30,10 @@ final class HealthFactory
      * Le pool relationnel toujours ; le cache seulement s'il est adossé à Redis (un
      * cache mémoire répondrait toujours « up »). Le cache reçu est le cache brut, pas
      * le décorateur mesuré : une sonde toutes les quelques secondes fausserait le
-     * ratio hits/misses. Les noms listés dans `waffle.health.required` sont
-     * indispensables (RFC-023 §3.2). Le hook preStop crée `waffle.health.drain_marker` ;
-     * tant qu'il existe, /readyz répond 503 (OPS-02, RFC-023 §5.1).
+     * ratio hits/misses. Aucune sonde n'est indispensable d'elle-même : seuls les noms
+     * listés dans `waffle.health.required` le sont (RFC-023 §3.2), et la liste est vide
+     * par défaut. Le hook preStop crée `waffle.health.drain_marker` ; tant qu'il existe,
+     * /readyz répond 503 (OPS-02, RFC-023 §5.1).
      */
     public static function readiness(
         ConfigInterface $config,
@@ -40,7 +41,7 @@ final class HealthFactory
         CacheInterface $cache,
         MetricsRegistryInterface $metrics,
     ): ReadinessProbe {
-        $checks = [new ConnectionPoolHealthCheck($pool)];
+        $checks = [new ConnectionPoolHealthCheck($pool, critical: false)];
         if ($config->getString('waffle.cache.adapter') === CacheConstant::BACKEND_REDIS) {
             $checks[] = new CacheHealthCheck($cache);
         }

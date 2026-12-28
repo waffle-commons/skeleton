@@ -15,9 +15,12 @@ waffle:
   # Sondes d'orchestrateur (OPS-01, RFC-023) : /healthz (vivacité) et /readyz
   # (disponibilité). Une sonde listée ici est indispensable : absente ou en échec,
   # l'instance répond 503 sur /readyz et Kubernetes cesse de lui router du trafic.
+  # Aucune par défaut. La base (`db.pool`) est commune à toutes les instances : exigée,
+  # sa panne ou son redémarrage les retirerait toutes à la fois, pages sans base
+  # comprises. Elle reste sondée : le rapport détaillé et /waffle-metrics donnent son
+  # état. Listez `db.pool` si l'application ne peut rien servir sans elle.
   health:
-    required:
-      - db.pool
+    required: []
     # Arrêt gracieux (OPS-02, RFC-023 §5.1) : le hook preStop du pod crée ce fichier
     # puis patiente ; tant qu'il existe, /readyz répond 503 alors que PHP sert encore
     # le reste du trafic. Ensuite SIGTERM, et le grace_period de Caddy draine l'en-cours.
