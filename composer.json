@@ -23,7 +23,7 @@
     "minimum-stability": "beta",
     "prefer-stable": true,
     "require": {
-        "php": "^8.5.13",
+        "php": "^8.5.14",
         "ext-redis": "*",
         "ext-yaml": "*",
         "ext-zend-opcache": "*",
@@ -59,10 +59,10 @@
         "waffle-commons/openapi": "self.version"
     },
     "scripts": {
-        "formatter": "vendor/bin/mago fmt",
-        "linter": "vendor/bin/mago lint",
-        "analyzer": "vendor/bin/mago analyze",
-        "guard": "vendor/bin/mago guard",
+        "formatter": "bash scripts/mago-pinned.sh fmt",
+        "linter": "bash scripts/mago-pinned.sh lint",
+        "analyzer": "bash scripts/mago-pinned.sh analyze",
+        "guard": "bash scripts/mago-pinned.sh guard",
         "mago": [
             "@formatter",
             "@linter",

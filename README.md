@@ -33,7 +33,7 @@ This skeleton is not just a folder structure; it is a **Production-Grade Boilerp
 
 *   **Docker** & **Docker Compose** (Required)
 
-*   **PHP 8.5+** with the `redis` and `yaml` extensions, & **Composer** (Optional: only to run Composer on your machine rather than in Docker)
+*   **PHP 8.5.14+** with the `redis` and `yaml` extensions, & **Composer** (Optional: only to run Composer on your machine rather than in Docker)
 
 
 ### Create a New Project
