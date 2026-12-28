@@ -181,7 +181,11 @@ final class AppKernelFactory
         $authenticatedClient = self::buildAuthenticatedClient($config, $securityContext, $authKeys, $httpClient);
 
         // 5. Instanciation des middlewares du pipeline : gestion d'erreurs d'abord.
-        $stack = self::newStack($http, $debug);
+        $errorHandler = new ErrorHandlerMiddleware(
+            renderer: new JsonErrorRenderer($http->responseFactory, $debug),
+            logger: LoggerFactory::create(),
+        );
+        $stack = self::newStack($http, $errorHandler, $debug);
 
         // 5t. Télémétrie (AXE 5 / OBS-02) — endpoint /waffle-metrics + métriques de
         //     requête. Compteurs en mémoire partagée APCu (jamais sur le tas worker) ;
@@ -207,7 +211,7 @@ final class AppKernelFactory
 
         $assembly = new KernelAssembly($settings, $container, $http, $securityContext, $metricsRegistry);
         self::mountObservability($assembly, $stack, $connectionPool, $rawCache, $metricStore);
-        self::mountEdge($assembly, $stack, $authBridge, $authenticators);
+        self::mountEdge($assembly, $stack, $errorHandler, $authBridge, $authenticators);
 
         // 5b. Mise en place du dispatcher d'événements et de ses listeners découverts.
         $listenerProvider = self::discoverListeners($settings, $container);
@@ -421,16 +425,12 @@ final class AppKernelFactory
     /**
      * 5. La pile de middlewares, avec la gestion d'erreurs à l'extérieur.
      */
-    private static function newStack(HttpKit $http, bool $debug): MiddlewareStack
+    private static function newStack(HttpKit $http, ErrorHandlerMiddleware $errorHandler, bool $debug): MiddlewareStack
     {
         $stack = new MiddlewareStack();
 
-        // On crée le renderer et le middleware d'erreur.
-        // Il doit être PREPEND-é pour capter les erreurs de tous les middlewares
-        // suivants (Routing, Security, Dispatcher).
-        $errorRenderer = new JsonErrorRenderer($http->responseFactory, $debug);
-        $errorHandler = new ErrorHandlerMiddleware(renderer: $errorRenderer, logger: LoggerFactory::create());
-
+        // PREPEND-é pour capter les erreurs de tous les middlewares suivants (Routing,
+        // Security, Dispatcher).
         $stack->prepend(middleware: $errorHandler);
         // [DXP-01] En-têtes du profileur, en debug seulement, devant le gestionnaire d'erreurs.
         ProfilerFactory::register($stack, $http->tracer, $debug);
@@ -623,17 +623,25 @@ final class AppKernelFactory
     private static function mountEdge(
         KernelAssembly $a,
         MiddlewareStack $stack,
+        ErrorHandlerMiddleware $errorHandler,
         AuthenticationBridgeInterface $authBridge,
         array $authenticators,
     ): void {
         $securityLogger = self::securityLogger();
 
+        // Le même gestionnaire d'erreurs, juste à l'intérieur du traçage : une exception de
+        // l'application (400 d'hôte, 401, 403, 404, 422, 429…) y devient la réponse que reçoit
+        // le client, et le TracingMiddleware compte ce statut. Sans lui, l'exception le
+        // traverserait et serait comptée 500 dans waffle_http_requests_total (le statut se décide
+        // dans le renderer). Celui du haut de pile garde les pannes des middlewares extérieurs.
+        $stack->add(middleware: $errorHandler);
+
         // 5a. Allow-list des hôtes — première barrière exécutable du pipeline,
-        // alimentée par `waffle.trusted_hosts` (app.yaml). L'ErrorHandler reste
-        // « prepend »-é au-dessus, à dessein : il transforme un rejet d'hôte
-        // malformé en réponse JSON 400 propre plutôt qu'en erreur fatale.
+        // alimentée par `waffle.trusted_hosts` (app.yaml). Le gestionnaire d'erreurs
+        // intérieur la précède, à dessein : il transforme un rejet d'hôte malformé en
+        // réponse JSON 400 propre plutôt qu'en erreur fatale.
         // Ordre canonique : SecureHeaders → ErrorHandler → Metrics → RateLimit (sonde)
-        // → Probe → Tracing → TrustedHost → Cors → AnonymousSession →
+        // → Probe → Tracing → ErrorHandler → TrustedHost → Cors → AnonymousSession →
         // RefusedCredentials (pré-auth) → Authentication → RateLimit → Routing → Csrf →
         // Security → Transaction → Dispatcher. Hors développement, une liste vide refuse
         // le démarrage (S-A02-03).

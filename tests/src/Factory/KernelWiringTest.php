@@ -31,6 +31,7 @@ use Waffle\Commons\Security\Middleware\CsrfMiddleware;
 use Waffle\Commons\Security\Middleware\RateLimitMiddleware;
 use Waffle\Commons\Security\Middleware\SecurityMiddleware;
 use Waffle\Commons\Telemetry\Middleware\MetricsMiddleware;
+use Waffle\Commons\Telemetry\Middleware\TracingMiddleware;
 
 /**
  * L'ordre de la pile telle que l'AppKernelFactory l'assemble, sous les garde-fous de
@@ -120,6 +121,22 @@ final class KernelWiringTest extends AbstractTestCase
 
         self::assertSame(0, self::indexOf($stack, SecureHeadersMiddleware::class));
         self::assertSame(1, self::indexOf($stack, ErrorHandlerMiddleware::class));
+    }
+
+    /**
+     * Le traçage compte le statut que reçoit le client : le même gestionnaire d'erreurs le suit
+     * immédiatement, sans quoi une exception rendue en 4xx serait comptée 500 dans
+     * waffle_http_requests_total.
+     */
+    #[Test]
+    public function the_same_error_handler_follows_the_tracing_middleware(): void
+    {
+        $stack = self::stack();
+        $outer = self::indexOf($stack, ErrorHandlerMiddleware::class);
+        $inner = self::indexOf($stack, TracingMiddleware::class) + 1;
+
+        self::assertSame([$outer, $inner], self::indexesOf($stack, ErrorHandlerMiddleware::class));
+        self::assertSame($stack[$outer], $stack[$inner]);
     }
 
     /** S-A02-08 : `waffle.security.cookie.secure` force l'attribut Secure du cookie de session. */

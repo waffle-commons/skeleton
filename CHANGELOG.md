@@ -56,6 +56,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - Second audit, S-A03-01 (MEDIUM, skeleton).
 
 ### Fixed
+- `waffle_http_requests_total` counts the status the client received. An exception that crossed `TracingMiddleware` (a refused host, a 401, 403, 404, 422 or 429) was counted as a 500: `AppKernelFactory` now mounts the same error handler again right inside the tracing middleware, as the workspace does.
 - The comments of `.env.example` and `docker-compose.yml` say what happens without Redis: the application starts and `/readyz` stays 200, since the cache is not a required check, while every cache call and the passkeys fail.
 - `SharedCredentialRepository::save()` writes the account's index before the credential, so an interrupted save never leaves a credential its account does not list (second audit, M-app-06).
 - D10: `config/preload.php` picks the framework by the `src/` folder of each package installed under `vendor/waffle-commons/` (`App\Preload\FrameworkSources`, real paths), no longer by a `/waffle-commons/` substring that a project's own path can contain, nor by `/tests/` or `/bin/` anywhere in the path. In the dev container, where the project lives under `/waffle-commons/`, the old test selected 6,743 of the 6,817 classmap entries (Psalm, PHPUnit, Predis, the project's own classes); it now selects the framework's 619.
