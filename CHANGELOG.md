@@ -87,7 +87,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
   - `SecretFactory`'s HKDF labels alias the auth contract's (D-007): the same bytes, so the same derived keys.
   - The hello route drops its `Argument` list (D-134).
   - `public/index.php` hands `loop()` at least one request, the contract's `positive-int`: the loop already served one when `MAX_REQUESTS` was 0 or less.
-  - `config/app.yaml` states the contract's retry and breaker bounds.
+  - `config/app.yaml` states the contract's retry and breaker bounds, and what opens a circuit.
 - **The reactive demo is gone** (SPK-02 no-go, D-127 to D-132): `OrderStatus`, `ReactiveDemoController`, their tests, and the kernel's broadcast buffer, SSE transport and flush listener. The deferred-task runner keeps its finish-request drain.
 - **Bridge interop:** since S-A04-03 the skeleton signs and verifies with keys derived from `WAFFLE_AUTH_SECRET`, never with the secret itself, so a bridge peer that uses the raw secret (a service on the plain `waffle-commons/auth` library) no longer interoperates. Each peer must derive the same per-purpose keys, `hash_hkdf('sha256', WAFFLE_AUTH_SECRET, 32, $label)` with the labels `waffle-commons/auth/assertion/v1`, `waffle-commons/auth/jwt-hs256/v1` and `waffle-commons/auth/oauth-transaction/v1` (`waffle-commons/csrf/v1` on `APP_SECRET` for the CSRF key), or, for a legacy peer, the skeleton sets `WAFFLE_AUTH_ASSERTION_SECRET` to the raw `WAFFLE_AUTH_SECRET` behind `waffle.auth.legacy_raw_assertion_key: true`. The README's environment table no longer claims that sharing the secret is enough.
 - Development dependencies: igor-php `^0.11.0`, mago `^1.61` and psalm `^6.21`. `phpunit.xml` drops `cacheResult`, the PHPUnit 12.5 default.

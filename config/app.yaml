@@ -122,13 +122,16 @@ waffle:
       budget_ms: 15000
       retry_non_idempotent: false
     # Disjoncteur par origine (schéma, hôte, port), état partagé dans Redis : il
-    # s'ouvre quand `failure_rate_percent` % des appels échouent (réseau ou 5xx) sur
-    # `window_seconds`, à partir de `minimum_calls` appels ; ouvert, il répond 503
-    # sans connexion. Après `cool_down_seconds`, il laisse passer `half_open_trials`
-    # appel(s) d'essai : un succès le referme. Redis indisponible : il laisse
-    # passer, avec un avertissement et une métrique. Bornes du contrat : 1 à 100 %
-    # d'échecs, 1 à 3600 s de fenêtre et de refroidissement, au moins 1 appel, 1 à
-    # 10 appels d'essai ; une valeur hors bornes fait échouer le démarrage.
+    # s'ouvre quand `failure_rate_percent` % des appels échouent (réseau, ou 502, 503
+    # et 504) sur `window_seconds`, à partir de `minimum_calls` appels, ou après dix
+    # échecs de suite ; ouvert, il répond 503 sans connexion. Un appel qui attend un
+    # amont en panne garde son worker : garder `minimum_calls` au plus égal au nombre
+    # de workers de toutes les instances. Après `cool_down_seconds`, il laisse passer
+    # `half_open_trials` appel(s) d'essai : un succès le referme. Redis
+    # indisponible : il laisse passer, avec un avertissement et une métrique. Bornes
+    # du contrat : 1 à 100 % d'échecs, 1 à 3600 s de fenêtre et de refroidissement, au
+    # moins 1 appel, 1 à 10 appels d'essai ; une valeur hors bornes fait échouer le
+    # démarrage.
     breaker:
       enabled: true
       failure_rate_percent: 50
