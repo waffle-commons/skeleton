@@ -16,8 +16,8 @@ services:
       dockerfile: ./docker/Dockerfile
       target: dev
     image: waffle-app:dev
-    # En développement, le dossier local est monté sur /app.
-    # Cela permet le « hot reload » et de coder sans rebuild.
+    # En développement, le dossier local est monté sur /app : pas de reconstruction
+    # d'image quand le code change (le rechargement à chaud : FRANKENPHP_CONFIG).
     volumes:
       - ./:/app
     # Variables d'environnement de développement.
@@ -27,6 +27,19 @@ services:
       APP_DEBUG: true
       # Activation du débogage pas-à-pas et de la couverture Xdebug.
       XDEBUG_MODE: debug,coverage
+      # Mode worker et rechargement à chaud : l'application reste en mémoire, et FrankenPHP
+      # redémarre ses workers dès qu'un des fichiers surveillés change. Ni vendor/ (après un
+      # `composer require`, lancez `docker compose restart php`) ni var/, où l'application
+      # écrit elle-même. Quatre workers, au lieu de deux par cœur : ils redémarrent plus vite.
+      FRANKENPHP_CONFIG: |
+        worker {
+          file ./public/index.php
+          num 4
+          watch ./src/**/*.php
+          watch ./config/**/*.{php,yaml}
+          watch ./public/**/*.php
+          watch ./.env
+        }
     # Exposition HTTP, HTTPS et HTTP/3 (UDP), sur la boucle locale de l'hôte. Ports
     # réglables dans .env : HTTP_PORT (80), HTTPS_PORT (443) et HTTP3_PORT (443). Pour
     # joindre l'application depuis un autre appareil (un téléphone, par exemple),

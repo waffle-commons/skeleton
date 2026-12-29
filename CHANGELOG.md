@@ -56,6 +56,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - Second audit, S-A03-01 (MEDIUM, skeleton).
 
 ### Fixed
+- **The development stack reloads your code.** Its workers kept the application in memory without watching any file, so a new controller or an edited one answered only after `docker compose restart php`, while the README promised an instant reload. `docker-compose.yml` now runs four workers that restart when a file changes in `src/`, `config/` or `public/`, or when `.env` does. A project created earlier gets it by copying the `FRANKENPHP_CONFIG` block. The production image is unchanged: it watches nothing.
 - `waffle_http_requests_total` counts the status the client received. An exception that crossed `TracingMiddleware` (a refused host, a 401, 403, 404, 422 or 429) was counted as a 500: `AppKernelFactory` now mounts the same error handler again right inside the tracing middleware, as the workspace does.
 - The comments of `.env.example` and `docker-compose.yml` say what happens without Redis: the application starts and `/readyz` stays 200, since the cache is not a required check, while every cache call and the passkeys fail.
 - `SharedCredentialRepository::save()` writes the account's index before the credential, so an interrupted save never leaves a credential its account does not list (second audit, M-app-06).

@@ -68,7 +68,7 @@ Waffle is Cloud-Native by design. We provide two distinct environments managed v
 
 Optimized for Developer Experience (DX).
 
-*   **Hot Reload:** Code is mounted via volumes. Changes are reflected instantly.
+*   **Hot Reload:** Your code is mounted in the container, and FrankenPHP restarts its workers when a file changes in `src/`, `config/` or `public/`, or when `.env` does: a saved change answers within a few seconds. A file that holds an error stops them until you correct it, and `docker compose logs php` shows it. After a `composer require` or `composer update`, restart them yourself: `docker compose restart php`.
 
 *   **Debugging:** Xdebug is installed and configured.
 

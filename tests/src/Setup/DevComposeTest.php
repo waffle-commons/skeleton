@@ -14,7 +14,8 @@ use PHPUnit\Framework\Attributes\Test;
  * connue. Une deuxième pile tourne à côté
  * (un autre projet, la pile de développement du framework) : aucun nom de conteneur
  * fixe, et chaque port de l'hôte se règle dans .env, avec le même défaut que
- * .env.example.
+ * .env.example. Le code modifié est rechargé : les workers surveillent les dossiers
+ * que l'on édite, jamais ceux où l'application écrit.
  */
 final class DevComposeTest extends AbstractTestCase
 {
@@ -77,6 +78,34 @@ final class DevComposeTest extends AbstractTestCase
 
         self::assertIsArray($environment);
         self::assertSame('${DB_PASSWORD:?' . self::MISSING . '}', $environment['POSTGRES_PASSWORD'] ?? null);
+    }
+
+    /**
+     * Sans surveillance, un contrôleur ajouté ou modifié ne répond qu'après un redémarrage
+     * du service : les workers gardent l'application en mémoire. Un motif qui couvrirait
+     * var/ relancerait les workers à chaque écriture de l'application, sans fin.
+     */
+    #[Test]
+    public function the_workers_watch_what_a_developer_edits(): void
+    {
+        $environment = self::services()['php']['environment'] ?? [];
+        self::assertIsArray($environment);
+
+        $directives = array_map(mb_trim(...), explode("\n", mb_trim($environment['FRANKENPHP_CONFIG'] ?? '')));
+
+        self::assertSame(
+            [
+                'worker {',
+                'file ./public/index.php',
+                'num 4',
+                'watch ./src/**/*.php',
+                'watch ./config/**/*.{php,yaml}',
+                'watch ./public/**/*.php',
+                'watch ./.env',
+                '}',
+            ],
+            $directives,
+        );
     }
 
     private const string MISSING = 'absent de .env, lancez composer install';
